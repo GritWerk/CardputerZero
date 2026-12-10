@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -15,6 +16,7 @@
 #include <sstream>
 #include <vector>
 
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -34,7 +36,9 @@ bool parse_i64(const std::string& s, int64_t& out) {
     int64_t v = 0;
     for (; i < s.size(); ++i) {
         if (s[i] < '0' || s[i] > '9') return false;
-        v = v * 10 + (s[i] - '0');
+        const int64_t digit = s[i] - '0';
+        if (v > (INT64_MAX - digit) / 10) return false;
+        v = v * 10 + digit;
     }
     out = neg ? -v : v;
     return true;
@@ -137,7 +141,8 @@ std::string default_history_path() {
     const char* over = std::getenv("BRUCE_TRACKER_HISTORY");
     if (over != nullptr && over[0] != '\0') return over;
     const char* home = std::getenv("HOME");
-    return std::string(home != nullptr ? home : "") + "/.bruce/tracker_history.tsv";
+    if (home == nullptr || home[0] == '\0') return std::string();
+    return std::string(home) + "/.bruce/tracker_history.tsv";
 }
 
 HistoryClock system_history_clock() {
@@ -179,15 +184,26 @@ bool save_history(const std::string& path, const DeviceTable& table, const Histo
         }
         body << '\n';
     }
+    if (path.empty()) return false;
     const size_t slash = path.find_last_of('/');
     if (slash != std::string::npos && slash > 0) {
         const std::string dir = path.substr(0, slash);
         if (::mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST) return false;
     }
     const std::string tmp = path + ".tmp." + std::to_string(::getpid());
-    FILE* f = std::fopen(tmp.c_str(), "wb");
-    if (f == nullptr) return false;
-    ::fchmod(::fileno(f), 0600);
+    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) return false;
+    if (::fchmod(fd, 0600) != 0) {
+        ::close(fd);
+        std::remove(tmp.c_str());
+        return false;
+    }
+    FILE* f = ::fdopen(fd, "wb");
+    if (f == nullptr) {
+        ::close(fd);
+        std::remove(tmp.c_str());
+        return false;
+    }
     const std::string data = body.str();
     const bool wrote = std::fwrite(data.data(), 1, data.size(), f) == data.size();
     const bool closed = std::fclose(f) == 0;
@@ -199,6 +215,7 @@ bool save_history(const std::string& path, const DeviceTable& table, const Histo
 }
 
 size_t load_history(const std::string& path, DeviceTable& table, const HistoryClock& now) {
+    if (path.empty()) return 0;
     std::ifstream in(path, std::ios::binary);
     if (!in) return 0;
     std::string line;
@@ -210,8 +227,9 @@ size_t load_history(const std::string& path, DeviceTable& table, const HistoryCl
         std::vector<int64_t> sightings;
         if (!parse_device_line(line, now.wall_s, key, cls, sightings)) continue;
         if (sightings.empty()) continue;
+        const size_t before = table.device_count();
         table.add_history(key, cls, sightings);
-        ++loaded;
+        if (table.device_count() > before) ++loaded;
     }
     return loaded;
 }

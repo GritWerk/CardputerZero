@@ -542,7 +542,6 @@ static void test_history() {
             "D " + addr1 + " 1 2 1 2 " + t100 + " extra",
             "D " + addr1 + " -1 2 1 2 " + t100,
             "X whatever",
-            "D " + addr1 + " 1 2 1 2 " + t100 + std::string(5000, ','),
         };
         for (const std::string& b : bad) {
             write_raw(path, hdr_a + b + "\n" + good);
@@ -551,6 +550,42 @@ static void test_history() {
             assert(t.find(key_of(2)) != nullptr);
             assert(t.find(key_of(1)) == nullptr);
         }
+    }
+    {
+        std::string big;
+        for (int i = 0; i < 400; ++i) big += (i ? "," : "") + std::to_string(kW - 5000 + i);
+        const std::string d = "D " + addr1 + " 1 2 1 2 " + big + "\n";
+        assert(d.size() > 4096);
+        write_raw(path, hdr_a + d);
+        DeviceTable t;
+        assert(load_history(path, t, hclock(kW + 100, 1100000, "bootA")) == 0);
+        assert(t.device_count() == 0);
+        const std::string small = "D " + addr1 + " 1 2 1 2 " + std::to_string(kW - 100) + "\n";
+        write_raw(path, "H 1 " + std::string(5000, 'b') + " " + std::to_string(kW) + " 1000000\n" + small);
+        assert(load_history(path, t, hclock(kW + 100, 1100000, "bootB")) == 0);
+        assert(t.device_count() == 0);
+        write_raw(path, "H 1 bootA " + std::to_string(kW) + " 1000000\n" + small);
+        assert(load_history(path, t, hclock(kW + 100, 1100000, "bootB")) == 1);
+    }
+    {
+        const std::string small = "D " + addr1 + " 1 2 1 2 " + std::to_string(kW - 100) + "\n";
+        write_raw(path, hdr_a + "D " + addr1 + " 1 2 1 2 9999999999999999999\n");
+        DeviceTable t;
+        assert(load_history(path, t, hclock(kW + 100, 1100000, "bootA")) == 0);
+        write_raw(path, hdr_a + "D " + addr1 + " 1 2 1 2 " + std::to_string(kW - 100) + ",9999999999999999999\n");
+        assert(load_history(path, t, hclock(kW + 100, 1100000, "bootA")) == 0);
+        write_raw(path, "H 1 bootA 9999999999999999999 1000000\n" + small);
+        assert(load_history(path, t, hclock(kW + 100, 1100000, "bootA")) == 0);
+        write_raw(path, "H 1 bootA " + std::to_string(kW) + " 9999999999999999999\n" + small);
+        assert(load_history(path, t, hclock(kW + 100, 1100000, "bootB")) == 0);
+        assert(t.device_count() == 0);
+    }
+    {
+        const std::string dup = "D " + addr1 + " 1 2 1 2 " + std::to_string(kW - 100) + "\n";
+        write_raw(path, hdr_a + dup + dup);
+        DeviceTable t;
+        assert(load_history(path, t, hclock(kW + 100, 1100000, "bootA")) == 1);
+        assert(t.device_count() == 1);
     }
     {
         std::string list;
@@ -611,8 +646,19 @@ static void test_history() {
         setenv("BRUCE_TRACKER_HISTORY", "/x/y.tsv", 1);
         assert(default_history_path() == "/x/y.tsv");
         unsetenv("BRUCE_TRACKER_HISTORY");
+        const char* old_home = std::getenv("HOME");
+        const std::string saved_home = old_home != nullptr ? old_home : "";
         setenv("HOME", "/home/u", 1);
         assert(default_history_path() == "/home/u/.bruce/tracker_history.tsv");
+        setenv("HOME", "", 1);
+        assert(default_history_path().empty());
+        unsetenv("HOME");
+        assert(default_history_path().empty());
+        if (old_home != nullptr) setenv("HOME", saved_home.c_str(), 1);
+        const DeviceTable src = seeded_table();
+        assert(!save_history("", src, hclock(kW, 1, "bootA")));
+        DeviceTable none;
+        assert(load_history("", none, hclock(kW, 1, "bootA")) == 0);
         const HistoryClock c = system_history_clock();
         assert(c.wall_s > 0);
     }
