@@ -19,6 +19,7 @@ enum class AppPage {
     BleScan  = 7,
     GpsApp   = 8,
     Rfid     = 9,
+    TrackerDetect = 10,
 };
 
 class BaseModel {

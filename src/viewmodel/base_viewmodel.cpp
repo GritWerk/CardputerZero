@@ -133,6 +133,13 @@ void BaseViewModel::show_gps_app(int category_index, int item_index) {
     publish_all();
 }
 
+void BaseViewModel::show_tracker_detect(int category_index, int item_index) {
+    model_.set_current_page(model::AppPage::TrackerDetect);
+    model_.set_active_category(category_index);
+    model_.set_active_item(item_index);
+    publish_all();
+}
+
 void BaseViewModel::show_about() {
     model_.set_current_page(model::AppPage::About);
     publish_all();
@@ -148,6 +155,7 @@ void BaseViewModel::go_back() {
         case model::AppPage::BleScan:
         case model::AppPage::Rfid:
         case model::AppPage::GpsApp:
+        case model::AppPage::TrackerDetect:
             show_menu(model_.active_category());
             break;
         case model::AppPage::About:

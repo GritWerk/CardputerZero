@@ -89,6 +89,9 @@ struct ToolAction {
     // tool-run log. `argv` is still the fallback --rfid-* command. Kept last so
     // the positional aggregate initializers above (Wi-Fi rows) are unaffected.
     RfidTool rfid_tool = RfidTool::None;
+    // Open the dedicated TrackerScreen (passive tracker list) instead of the
+    // tool-run log. `argv` is the root listener it runs: `<self> --tracker-listen`.
+    bool tracker_view = false;
 };
 
 // A menu category shown on the root menu (e.g. "Wi-Fi", "Responder").

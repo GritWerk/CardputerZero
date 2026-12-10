@@ -1,0 +1,118 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Bruce CardputerZero Community
+ *
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+#pragma once
+
+#include "base_screen.h"
+#include "process_runner.h"
+#include "tool_catalog.h"
+#include "toast.h"
+#include "tracker/hunt_filter.h"
+#include "tracker/tracker_line.h"
+#include "tracker/tracker_table.h"
+#include "tracker/tracker_view_model.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace screen {
+
+class TrackerScreen : public BaseScreen {
+public:
+    TrackerScreen(viewmodel::BaseViewModel& view_model, app::AssetManager& assets);
+    ~TrackerScreen() override;
+
+private:
+    static constexpr size_t kVisibleRows = 4;
+
+    enum class Phase { Starting, Listening, Stopped };
+
+    struct RowView {
+        platform::tracker::DeviceKey key;
+        std::string text;
+        bool tiered = false;
+    };
+
+    void build_content(lv_obj_t* content) override;
+    void build_view();
+
+    void start_listener();
+    void launch_listener(const std::vector<std::string>& argv, const std::string& stdin_payload);
+    static void process_cb(void* owner, const std::string& text, bool exited);
+    void on_listener_output(const std::string& text);
+    void on_listener_exit();
+    void handle_line(const std::string& line, int64_t wall_s);
+
+    static void tick_cb(lv_timer_t* timer);
+    void refresh();
+    void render_rows();
+    void apply_nav();
+    void persist_history(uint64_t now_mono_ms, bool force);
+
+    void move_selection(int delta);
+    void select_current();
+    void handle_back();
+
+    void show_sudo_dialog();
+    void close_sudo_dialog();
+    void submit_sudo_dialog();
+
+    static void back_cb(lv_event_t* event);
+    static void up_cb(lv_event_t* event);
+    static void down_cb(lv_event_t* event);
+    static void select_cb(lv_event_t* event);
+    static void sudo_submit_cb(lv_event_t* event);
+    static void sudo_cancel_cb(lv_event_t* event);
+
+    int category_index_ = -1;
+    int item_index_ = -1;
+    Phase phase_ = Phase::Starting;
+
+    model::ToolAction action_{"Tracker Detect", "", {}, true};
+    platform::ProcessRunner runner_;
+    platform::tracker::LineSplitter splitter_;
+    std::vector<std::string> lines_;
+    std::string error_text_;
+    bool used_password_ = false;
+    bool sudo_refused_ = false;
+    bool sudo_rejected_ = false;
+    std::vector<std::string> pending_argv_;
+
+    platform::tracker::DeviceTable table_;
+    platform::tracker::TierAlerts alerts_;
+    std::string history_path_;
+    bool history_dirty_ = false;
+    uint64_t last_save_ms_ = 0;
+
+    bool hunting_ = false;
+    platform::tracker::DeviceKey hunt_key_;
+    platform::tracker::HuntFilter hunt_;
+
+    std::vector<RowView> rows_;
+    bool any_tier_ = false;
+    size_t selected_ = 0;
+    size_t first_row_ = 0;
+    platform::tracker::DeviceKey selected_key_;
+    bool has_selection_ = false;
+
+    lv_obj_t* content_root_ = nullptr;
+    lv_obj_t* title_ = nullptr;
+    lv_obj_t* status_ = nullptr;
+    std::array<lv_obj_t*, kVisibleRows> row_labels_{};
+    lv_obj_t* footer_ = nullptr;
+    lv_timer_t* tick_ = nullptr;
+    std::unique_ptr<view::widgets::Toast> toast_;
+
+    lv_obj_t* sudo_modal_ = nullptr;
+    lv_obj_t* sudo_ta_ = nullptr;
+    lv_group_t* sudo_group_ = nullptr;
+};
+
+} // namespace screen

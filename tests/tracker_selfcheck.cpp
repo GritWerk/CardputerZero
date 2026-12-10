@@ -13,6 +13,7 @@
 #include "tracker_line.h"
 #include "tracker_listener.h"
 #include "tracker_table.h"
+#include "tracker_view_model.h"
 
 #undef NDEBUG
 #include <array>
@@ -919,6 +920,97 @@ static void test_mgmt_codec() {
     assert(!decode_monitor_event(big.data(), big.size() - 1, 9, b));
 }
 
+static void test_view_model() {
+    assert(age_text(5000, 5000) == "0s");
+    assert(age_text(4000, 5000) == "0s");
+    assert(age_text(59999, 0) == "59s");
+    assert(age_text(60000, 0) == "1m");
+    assert(age_text(3599999, 0) == "59m");
+    assert(age_text(3600000, 0) == "1h");
+    assert(age_text(7200005, 5) == "2h");
+
+    assert(std::strcmp(tier_text(Tier::None), "") == 0);
+    assert(std::strcmp(tier_text(Tier::Low), "LOW") == 0);
+    assert(std::strcmp(tier_text(Tier::Medium), "MED") == 0);
+
+    {
+        DeviceTable t;
+        feed(t, 1, kAirTagSep, 10000, 0, -58);
+        feed(t, 1, kAirTagSep, 40000, 30, -61);
+        const DeviceEntry* e = t.find(key_of(1));
+        assert(row_text(*e, Tier::None, 52000) == "AirTag  separated  -61  seen 42s");
+        assert(row_text(*e, Tier::Low, 52000) == "! AirTag  separated  -61  seen 42s  LOW");
+        assert(row_text(*e, Tier::Medium, 2530000) == "! AirTag  separated  -61  seen 42m  MED");
+        assert(row_text(*e, Tier::None, 9000) == "AirTag  separated  -61  seen 0s");
+        assert(toast_text(*e) == "Tracker staying with you: AirTag ..00:01");
+
+        feed(t, 2, kTile, 0, 0, -80);
+        assert(row_text(*t.find(key_of(2)), Tier::None, 120000) == "Tile  -80  seen 2m");
+
+        feed(t, 3, kFindMyNear, 1000, 0, 127);
+        assert(row_text(*t.find(key_of(3)), Tier::None, 1000) == "Find My  near owner  seen 0s");
+    }
+
+    assert(status_text("listening", 2, 73) == "listening  2 trackers  73 devices");
+    assert(status_text("listener stopped", 0, 0) == "listener stopped  0 trackers  0 devices");
+
+    {
+        DeviceTable t;
+        feed(t, 1, kAirTagSep, 0, 0);
+        const DeviceEntry* e = t.find(key_of(1));
+        TierAlerts a;
+        assert(!a.rose(*e, Tier::None));
+        assert(a.rose(*e, Tier::Low));
+        assert(!a.rose(*e, Tier::Low));
+        assert(a.rose(*e, Tier::Medium));
+        assert(!a.rose(*e, Tier::Medium));
+        assert(!a.rose(*e, Tier::Low));
+        assert(a.rose(*e, Tier::Medium));
+        assert(!a.rose(*e, Tier::None));
+        assert(a.rose(*e, Tier::Low));
+
+        feed(t, 2, kAirTagSep, 0, 0);
+        assert(a.rose(*t.find(key_of(2)), Tier::Medium));
+        assert(!a.rose(*t.find(key_of(2)), Tier::Medium));
+        assert(!a.rose(*t.find(key_of(1)), Tier::Low));
+    }
+    {
+        DeviceTable t;
+        t.add_history(key_of(5), cls_of(kAirTagSep), {1000, 2000, 3000});
+        const DeviceEntry* e = t.find(key_of(5));
+        assert(e->reports == 0 && follow_tier(*e, 3000) == Tier::Medium);
+        TierAlerts a;
+        assert(!a.rose(*e, follow_tier(*e, 3000)));
+        assert(!a.rose(*e, follow_tier(*e, 3000)));
+        feed(t, 5, kAirTagSep, 50000, 3100);
+        e = t.find(key_of(5));
+        assert(e->reports == 1 && follow_tier(*e, 3100) == Tier::Medium);
+        assert(a.rose(*e, follow_tier(*e, 3100)));
+        assert(!a.rose(*e, follow_tier(*e, 3100)));
+    }
+
+    assert(first_visible_row(2, 0, 4, 3) == 0);
+    assert(first_visible_row(0, 5, 4, 3) == 0);
+    assert(first_visible_row(5, 0, 4, 10) == 2);
+    assert(first_visible_row(3, 0, 4, 10) == 0);
+    assert(first_visible_row(1, 2, 4, 10) == 1);
+    assert(first_visible_row(9, 0, 4, 10) == 6);
+    assert(first_visible_row(8, 8, 4, 10) == 6);
+    assert(first_visible_row(0, 0, 4, 0) == 0);
+
+    {
+        const DeviceKey k1 = key_of(1);
+        const DeviceKey k2 = key_of(2);
+        const DeviceKey k3 = key_of(3);
+        assert(follow_selection({k2, k1, k3}, k1, true, 0) == 1);
+        assert(follow_selection({k1, k3, k2}, k1, true, 1) == 0);
+        assert(follow_selection({k1, k3, k2}, key_of(4), true, 2) == 2);
+        assert(follow_selection({k1, k3, k2}, key_of(4), true, 5) == 2);
+        assert(follow_selection({}, k1, true, 3) == 0);
+        assert(follow_selection({k1, k3}, k3, false, 0) == 0);
+    }
+}
+
 int main() {
     test_classifier();
     test_line();
@@ -926,6 +1018,7 @@ int main() {
     test_history();
     test_hunt();
     test_mgmt_codec();
+    test_view_model();
     std::printf("tracker selfcheck: ok\n");
     return 0;
 }

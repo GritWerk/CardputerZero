@@ -15,6 +15,7 @@
 #include "rfid_screen.h"
 #include "terminal_screen.h"
 #include "tool_run_screen.h"
+#include "tracker_screen.h"
 #include "wifi_scan_screen.h"
 
 namespace app {
@@ -97,6 +98,9 @@ void ScreenManager::flush_requested_refresh() {
             break;
         case model::AppPage::BleScan:
             load_screen(std::make_unique<screen::BleScanScreen>(view_model_, assets_));
+            break;
+        case model::AppPage::TrackerDetect:
+            load_screen(std::make_unique<screen::TrackerScreen>(view_model_, assets_));
             break;
         case model::AppPage::GpsApp:
             load_screen(std::make_unique<screen::GpsAppScreen>(view_model_, assets_));

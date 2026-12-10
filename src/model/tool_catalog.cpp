@@ -1510,6 +1510,13 @@ ToolAction ble_scan_action() {
     return action;
 }
 
+ToolAction tracker_detect_action() {
+    ToolAction action{"Tracker Detect", "Find trackers nearby (passive)",
+                      {self_exe_path(), "--tracker-listen"}, true};
+    action.tracker_view = true;
+    return action;
+}
+
 } // namespace
 
 // Mutable backing store so data-driven categories (Nmap) can be rebuilt in
@@ -1530,6 +1537,7 @@ std::vector<ToolCategory>& mutable_catalog() {
             false,
             {
                 ble_scan_action(),
+                tracker_detect_action(),
                 {"Show adapter info", "bluetoothctl show", {"bluetoothctl", "show"}},
                 {"BLE Spam: Apple pairing", "Broadcast Apple Continuity pairing popups",
                  {self_exe_path(), "--ble-spam", "apple"}},

@@ -49,6 +49,7 @@ public:
     void show_ble_scan(int category_index, int item_index);
     void show_rfid(int category_index, int item_index);
     void show_gps_app(int category_index, int item_index);
+    void show_tracker_detect(int category_index, int item_index);
     void show_about();
     void go_back();
     void request_quit();
