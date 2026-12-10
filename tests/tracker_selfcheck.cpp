@@ -10,6 +10,7 @@
 
 #include "tracker_classifier.h"
 #include "tracker_line.h"
+#include "tracker_table.h"
 
 #undef NDEBUG
 #include <cassert>
@@ -159,9 +160,195 @@ static void test_line() {
     assert(out.empty());
 }
 
+namespace {
+
+const uint8_t kAirTagSep[] = {0x1e, 0xff, 0x4c, 0x00, 0x12, 0x19, 0x10,
+                              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                              0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+const uint8_t kAirTagNear[] = {0x06, 0xff, 0x4c, 0x00, 0x12, 0x02, 0x10};
+const uint8_t kAirPodsSep[] = {0x06, 0xff, 0x4c, 0x00, 0x12, 0x19, 0x30};
+const uint8_t kThirdPartySep[] = {0x06, 0xff, 0x4c, 0x00, 0x12, 0x19, 0x20};
+const uint8_t kFindMyNear[] = {0x02, 0x01, 0x06, 0x07, 0xff, 0x4c, 0x00, 0x12, 0x02, 0x00, 0x00};
+const uint8_t kTile[] = {0x03, 0x16, 0xed, 0xfe};
+const uint8_t kPlain[] = {0x02, 0x01, 0x06};
+
+Report mk(uint16_t id, uint64_t mono_ms, int rssi) {
+    Report r;
+    r.mono_ms = mono_ms;
+    r.addr = {0x11, 0x22, 0x33, 0x44, static_cast<uint8_t>(id >> 8), static_cast<uint8_t>(id & 0xff)};
+    r.addr_type = 1;
+    r.rssi = rssi;
+    return r;
+}
+
+DeviceKey key_of(uint16_t id) {
+    const Report r = mk(id, 0, 0);
+    return DeviceKey{r.addr, r.addr_type};
+}
+
+template <size_t N>
+Classification cls_of(const uint8_t (&ad)[N]) {
+    return classify(ad, N);
+}
+
+template <size_t N>
+void feed(DeviceTable& t, uint16_t id, const uint8_t (&ad)[N], uint64_t mono_ms, int64_t wall_s,
+          int rssi = -60) {
+    t.on_report(mk(id, mono_ms, rssi), cls_of(ad), wall_s);
+}
+
+void make_low(DeviceTable& t, uint16_t id, uint64_t base_ms, int rssi = -60) {
+    for (uint64_t k = 0; k < 5; ++k) feed(t, id, kAirTagSep, base_ms + k * 150000, 0, rssi);
+}
+
+}  // namespace
+
+static void test_table() {
+    {
+        DeviceTable t;
+        for (uint64_t ms = 0; ms <= 598000; ms += 2000) feed(t, 1, kAirTagSep, ms, static_cast<int64_t>(ms / 1000));
+        assert(t.find(key_of(1))->tier == Tier::None);
+        feed(t, 1, kAirTagSep, 600000, 600);
+        assert(t.find(key_of(1))->tier == Tier::Low);
+        assert(t.find(key_of(1))->sightings.size() == 1);
+        assert(t.find(key_of(1))->reports == 301);
+    }
+    {
+        DeviceTable t;
+        for (uint64_t ms = 0; ms <= 300000; ms += 2000) feed(t, 1, kAirTagSep, ms, static_cast<int64_t>(ms / 1000));
+        for (uint64_t ms = 1000000; ms <= 1100000; ms += 2000) feed(t, 1, kAirTagSep, ms, static_cast<int64_t>(ms / 1000));
+        const DeviceEntry* e = t.find(key_of(1));
+        assert(e->tier == Tier::None);
+        assert(e->run_start_mono_ms == 1000000);
+    }
+    {
+        DeviceTable t;
+        make_low(t, 1, 0);
+        assert(t.find(key_of(1))->tier == Tier::Low);
+        feed(t, 1, kAirTagNear, 750000, 750);
+        assert(t.find(key_of(1))->cls.state == State::NearOwner);
+        assert(t.find(key_of(1))->tier == Tier::None);
+    }
+    {
+        DeviceTable t;
+        feed(t, 1, kAirTagSep, 0, 0);
+        feed(t, 1, kAirTagSep, 500000, 500);
+        assert(t.find(key_of(1))->run_start_mono_ms == 0);
+        feed(t, 2, kThirdPartySep, 0, 0);
+        feed(t, 2, kThirdPartySep, 500000, 500);
+        assert(t.find(key_of(2))->run_start_mono_ms == 500000);
+    }
+    {
+        DeviceTable t;
+        feed(t, 1, kAirTagSep, 0, 0);
+        feed(t, 1, kAirTagSep, 900000, 900);
+        feed(t, 1, kAirTagSep, 1800000, 1800);
+        assert(t.find(key_of(1))->sightings.size() == 3);
+        assert(t.find(key_of(1))->tier == Tier::Medium);
+        feed(t, 2, kAirTagSep, 0, 0);
+        feed(t, 2, kAirTagSep, 900000, 900);
+        feed(t, 2, kAirTagSep, 1700000, 1700);
+        assert(t.find(key_of(2))->sightings.size() == 2);
+        assert(t.find(key_of(2))->tier != Tier::Medium);
+        const DeviceEntry* e = t.find(key_of(1));
+        assert(follow_tier(*e, 1800) == Tier::Medium);
+        assert(follow_tier(*e, 86400) == Tier::Medium);
+        assert(follow_tier(*e, 86401) != Tier::Medium);
+        assert(follow_tier(*e, 90000) != Tier::Medium);
+    }
+    {
+        DeviceTable t;
+        for (uint64_t s = 0; s <= 7200; s += 60) {
+            feed(t, 1, kFindMyNear, s * 1000, static_cast<int64_t>(s));
+            feed(t, 2, kTile, s * 1000, static_cast<int64_t>(s));
+            feed(t, 3, kAirPodsSep, s * 1000, static_cast<int64_t>(s));
+        }
+        assert(t.find(key_of(1))->tier == Tier::None && t.find(key_of(1))->sightings.empty());
+        assert(t.find(key_of(2))->tier == Tier::None && t.find(key_of(2))->sightings.empty());
+        assert(t.find(key_of(3))->tier == Tier::None && t.find(key_of(3))->sightings.empty());
+        const auto rows = t.tracker_rows(7200000);
+        bool airpods = false;
+        for (const DeviceEntry* e : rows) airpods = airpods || e->key == key_of(3);
+        assert(airpods);
+    }
+    {
+        DeviceTable t;
+        feed(t, 1, kAirTagSep, 0, 0, -50);
+        feed(t, 1, kAirTagSep, 1000, 1, 127);
+        feed(t, 1, kPlain, 2000, 2, -40);
+        const DeviceEntry* e = t.find(key_of(1));
+        assert(e->reports == 3 && e->last_rssi == -40);
+        assert(e->cls.network == Network::AppleFindMy && e->cls.apple_kind == AppleKind::AirTag);
+        feed(t, 1, kAirTagSep, 3000, 3, 127);
+        assert(t.find(key_of(1))->last_rssi == -40);
+    }
+    {
+        DeviceTable t;
+        feed(t, 0, kAirTagSep, 0, 0);
+        for (uint16_t i = 1; i <= 300; ++i) feed(t, i, kPlain, 1000u + i, 0);
+        assert(t.device_count() == DeviceTable::kMaxDevices);
+        assert(t.find(key_of(0)) != nullptr);
+        assert(t.find(key_of(300)) != nullptr);
+        assert(t.find(key_of(1)) == nullptr);
+    }
+    {
+        DeviceTable t;
+        for (uint16_t i = 0; i < 256; ++i) make_low(t, i, i * 1000u);
+        assert(t.device_count() == 256);
+        feed(t, 1000, kPlain, 5000000, 0);
+        feed(t, 1001, kAirTagSep, 5000000, 0);
+        assert(t.device_count() == 256);
+        assert(t.find(key_of(1000)) == nullptr && t.find(key_of(1001)) == nullptr);
+        assert(t.find(key_of(0)) != nullptr && t.find(key_of(0))->tier == Tier::Low);
+        t.add_history(key_of(1002), cls_of(kAirTagSep), {0, 900});
+        assert(t.device_count() == 256 && t.find(key_of(1002)) == nullptr);
+    }
+    {
+        DeviceTable t;
+        for (uint16_t i = 0; i < 255; ++i) make_low(t, i, i * 1000u);
+        feed(t, 255, kAirPodsSep, 5000000, 0);
+        assert(t.device_count() == 256);
+        feed(t, 300, kPlain, 6000000, 0);
+        assert(t.device_count() == 256);
+        assert(t.find(key_of(255)) == nullptr);
+        assert(t.find(key_of(0)) != nullptr && t.find(key_of(300)) != nullptr);
+    }
+    {
+        DeviceTable t;
+        t.add_history(key_of(5), cls_of(kAirTagSep), {0, 900});
+        const DeviceEntry* h = t.find(key_of(5));
+        assert(h->tier == Tier::None && h->reports == 0 && h->last_mono_ms == 0);
+        assert(h->sightings.size() == 2);
+        feed(t, 5, kAirTagSep, 1800000, 1800);
+        assert(t.find(key_of(5))->sightings.size() == 3);
+        assert(t.find(key_of(5))->tier == Tier::Medium);
+        t.add_history(key_of(6), cls_of(kAirTagSep), {0, 900});
+        feed(t, 6, kAirTagSep, 1700000, 1700);
+        assert(t.find(key_of(6))->sightings.size() == 2);
+        assert(t.find(key_of(6))->tier != Tier::Medium);
+    }
+    {
+        DeviceTable t;
+        feed(t, 7, kAirPodsSep, 0, 0, -20);
+        feed(t, 1, kAirTagSep, 0, 0, -80);
+        feed(t, 1, kAirTagSep, 900000, 900, -80);
+        feed(t, 1, kAirTagSep, 1800000, 1800, -80);
+        make_low(t, 2, 1000000, -70);
+        make_low(t, 5, 1000000, -30);
+        feed(t, 3, kAirPodsSep, 1800000, 0, -40);
+        feed(t, 4, kAirPodsSep, 1800000, 0, -50);
+        feed(t, 6, kPlain, 1800000, 0, -10);
+        const auto rows = t.tracker_rows(1800000);
+        assert(rows.size() == 5);
+        assert(rows[0]->key == key_of(1) && rows[1]->key == key_of(5) && rows[2]->key == key_of(2));
+        assert(rows[3]->key == key_of(3) && rows[4]->key == key_of(4));
+    }
+}
+
 int main() {
     test_classifier();
     test_line();
+    test_table();
     std::printf("tracker selfcheck: ok\n");
     return 0;
 }
