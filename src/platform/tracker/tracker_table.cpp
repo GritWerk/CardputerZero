@@ -118,6 +118,14 @@ std::vector<const DeviceEntry*> DeviceTable::tracker_rows(uint64_t now_mono_ms) 
     return rows;
 }
 
+std::vector<const DeviceEntry*> DeviceTable::entries_with_sightings() const {
+    std::vector<const DeviceEntry*> out;
+    for (const auto& kv : entries_) {
+        if (!kv.second.sightings.empty()) out.push_back(&kv.second);
+    }
+    return out;
+}
+
 const DeviceEntry* DeviceTable::find(const DeviceKey& key) const {
     auto it = entries_.find(key);
     return it == entries_.end() ? nullptr : &it->second;

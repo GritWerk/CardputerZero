@@ -9,6 +9,7 @@
 //       tests/tracker_selfcheck.cpp -o /tmp/tracker_check && /tmp/tracker_check
 
 #include "tracker_classifier.h"
+#include "tracker_history.h"
 #include "tracker_line.h"
 #include "tracker_table.h"
 
@@ -16,9 +17,13 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
+
+#include <sys/stat.h>
+#include <unistd.h>
 
 using namespace platform::tracker;
 
@@ -377,10 +382,250 @@ static void test_table() {
     }
 }
 
+namespace {
+
+constexpr int64_t kW = 1800000000;
+
+HistoryClock hclock(int64_t wall_s, uint64_t mono_ms, const char* boot) {
+    return HistoryClock{wall_s, mono_ms, boot};
+}
+
+void write_raw(const std::string& path, const std::string& body) {
+    FILE* f = std::fopen(path.c_str(), "wb");
+    assert(f != nullptr);
+    std::fwrite(body.data(), 1, body.size(), f);
+    std::fclose(f);
+}
+
+std::string read_raw(const std::string& path) {
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (f == nullptr) return "<missing>";
+    std::string out;
+    char buf[256];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
+    std::fclose(f);
+    return out;
+}
+
+DeviceTable seeded_table() {
+    DeviceTable t;
+    t.add_history(key_of(1), cls_of(kAirTagSep), {kW - 3600, kW - 1800, kW - 100});
+    return t;
+}
+
+size_t sightings_of(const DeviceTable& t, uint16_t id) {
+    const DeviceEntry* e = t.find(key_of(id));
+    return e == nullptr ? 0 : e->sightings.size();
+}
+
+}  // namespace
+
+static void test_history() {
+    char tmpl[] = "/tmp/trkhist.XXXXXX";
+    char* made = mkdtemp(tmpl);
+    assert(made != nullptr);
+    const std::string dir = made;
+    const std::string path = dir + "/h.tsv";
+    const std::string hdr_a = "H 1 bootA " + std::to_string(kW) + " 1000000\n";
+    const std::string addr1 = "112233440001";
+
+    {
+        const DeviceTable src = seeded_table();
+        assert(save_history(path, src, hclock(kW, 1000000, "bootA")));
+        struct stat st;
+        assert(::stat(path.c_str(), &st) == 0);
+        assert((st.st_mode & 0777) == 0600);
+        DeviceTable dst;
+        assert(load_history(path, dst, hclock(kW + 100, 1100000, "bootA")) == 1);
+        const DeviceEntry* e = dst.find(key_of(1));
+        assert(e != nullptr);
+        assert((e->sightings == std::vector<int64_t>{kW - 3600, kW - 1800, kW - 100}));
+        assert(e->cls.network == cls_of(kAirTagSep).network);
+        assert(e->cls.state == cls_of(kAirTagSep).state);
+        assert(e->cls.apple_kind == AppleKind::AirTag);
+    }
+    {
+        DeviceTable dst;
+        assert(load_history(dir + "/absent.tsv", dst, hclock(kW, 1, "bootA")) == 0);
+        assert(dst.device_count() == 0);
+    }
+    {
+        write_raw(path, hdr_a + "D " + addr1 + " 1 1 2 2 4 " + "x\n");
+        DeviceTable dst;
+        assert(load_history(path, dst, hclock(kW + 100, 1100000, "bootA")) == 0);
+    }
+    {
+        const std::string d = "D " + addr1 + " 1 1 1 2 " + std::to_string(kW - 100) + "\n";
+        DeviceTable dst;
+        write_raw(path, "H 2 bootA " + std::to_string(kW) + " 1000000\n" + d);
+        assert(load_history(path, dst, hclock(kW + 100, 1100000, "bootA")) == 0);
+        write_raw(path, "garbage\n" + d);
+        assert(load_history(path, dst, hclock(kW + 100, 1100000, "bootA")) == 0);
+        write_raw(path, "");
+        assert(load_history(path, dst, hclock(kW + 100, 1100000, "bootA")) == 0);
+        assert(dst.device_count() == 0);
+    }
+    {
+        constexpr int64_t kFloor = 1767225600;
+        DeviceTable src;
+        src.add_history(key_of(1), cls_of(kAirTagSep), {kFloor - 600});
+        assert(save_history(path, src, hclock(kFloor - 500, 1000000, "bootA")));
+        DeviceTable unset;
+        assert(load_history(path, unset, hclock(kFloor - 1, 1100000, "bootB")) == 0);
+        assert(unset.device_count() == 0);
+        DeviceTable at_floor;
+        assert(load_history(path, at_floor, hclock(kFloor, 1100000, "bootB")) == 1);
+    }
+    {
+        const DeviceTable src = seeded_table();
+        assert(save_history(path, src, hclock(kW, 1000000, "bootA")));
+        DeviceTable back;
+        assert(load_history(path, back, hclock(kW - 1, 1100000, "bootB")) == 0);
+        assert(back.device_count() == 0);
+    }
+    {
+        const DeviceTable src = seeded_table();
+        assert(save_history(path, src, hclock(kW, 1000000, "bootA")));
+        DeviceTable jump;
+        assert(load_history(path, jump, hclock(kW + 3700, 1100000, "bootA")) == 0);
+        assert(jump.device_count() == 0);
+        DeviceTable jump_back;
+        assert(load_history(path, jump_back, hclock(kW + 100, 1500000, "bootA")) == 0);
+        DeviceTable edge;
+        assert(load_history(path, edge, hclock(kW + 400, 1100000, "bootA")) == 1);
+        DeviceTable over;
+        assert(load_history(path, over, hclock(kW + 401, 1100000, "bootA")) == 0);
+        DeviceTable mono_back;
+        assert(load_history(path, mono_back, hclock(kW + 100, 999999, "bootA")) == 0);
+        assert(mono_back.device_count() == 0);
+        DeviceTable reboot;
+        assert(load_history(path, reboot, hclock(kW + 3700, 5000, "bootB")) == 1);
+        assert(sightings_of(reboot, 1) == 3);
+    }
+    {
+        DeviceTable src;
+        src.add_history(key_of(1), cls_of(kAirTagSep), {kW - 100});
+        assert(save_history(path, src, hclock(kW, 1000000, "")));
+        DeviceTable a;
+        assert(load_history(path, a, hclock(kW + 3700, 1100000, "")) == 1);
+        DeviceTable b;
+        assert(load_history(path, b, hclock(kW + 3700, 1100000, "bootA")) == 1);
+        assert(save_history(path, src, hclock(kW, 1000000, "bootA")));
+        DeviceTable c;
+        assert(load_history(path, c, hclock(kW + 3700, 1100000, "")) == 1);
+    }
+    {
+        const std::string body = hdr_a + "D " + addr1 + " 1 2 1 2 " + std::to_string(kW - 90000) + "," +
+                                 std::to_string(kW - 86301) + "," + std::to_string(kW - 86300) + "," +
+                                 std::to_string(kW - 50) + "," + std::to_string(kW + 500) + "\n";
+        write_raw(path, body);
+        DeviceTable t;
+        assert(load_history(path, t, hclock(kW + 100, 1100000, "bootA")) == 1);
+        assert((t.find(key_of(1))->sightings ==
+                std::vector<int64_t>{kW - 86300, kW - 50}));
+    }
+    {
+        const std::string good = "D 112233440002 1 2 1 2 " + std::to_string(kW - 100) + "\n";
+        const std::string t100 = std::to_string(kW - 100);
+        const std::string bad[] = {
+            "D zz2233440001 1 2 1 2 " + t100,
+            "D 1122334400 1 2 1 2 " + t100,
+            "D 11223344000101 1 2 1 2 " + t100,
+            "D " + addr1 + " 256 2 1 2 " + t100,
+            "D " + addr1 + " 1 7 1 2 " + t100,
+            "D " + addr1 + " 1 2 3 2 " + t100,
+            "D " + addr1 + " 1 2 1 5 " + t100,
+            "D " + addr1 + " 1 2 1 2 abc",
+            "D " + addr1 + " 1 2 1 2 " + t100 + ",,",
+            "D " + addr1 + " 1 2 1 2",
+            "D " + addr1 + " 1 2 1 2 " + t100 + " extra",
+            "D " + addr1 + " -1 2 1 2 " + t100,
+            "X whatever",
+            "D " + addr1 + " 1 2 1 2 " + t100 + std::string(5000, ','),
+        };
+        for (const std::string& b : bad) {
+            write_raw(path, hdr_a + b + "\n" + good);
+            DeviceTable t;
+            assert(load_history(path, t, hclock(kW + 100, 1100000, "bootA")) == 1);
+            assert(t.find(key_of(2)) != nullptr);
+            assert(t.find(key_of(1)) == nullptr);
+        }
+    }
+    {
+        std::string list;
+        for (int i = 0; i < 100; ++i) list += (i ? "," : "") + std::to_string(kW - 5000 + i);
+        write_raw(path, hdr_a + "D " + addr1 + " 1 2 1 2 " + list + "\n");
+        DeviceTable t;
+        assert(load_history(path, t, hclock(kW + 100, 1100000, "bootA")) == 1);
+        const DeviceEntry* e = t.find(key_of(1));
+        assert(e->sightings.size() == 96);
+        assert(e->sightings.front() == kW - 5000 + 4 && e->sightings.back() == kW - 5000 + 99);
+    }
+    {
+        write_raw(path, hdr_a);
+        DeviceTable t;
+        assert(load_history(path, t, hclock(kW + 100, 1100000, "bootA")) == 0);
+        write_raw(path, hdr_a + "D " + addr1 + " 1 2 1 2 " + std::to_string(kW - 90000) + "\n");
+        assert(load_history(path, t, hclock(kW + 100, 1100000, "bootA")) == 0);
+        assert(t.device_count() == 0);
+    }
+    {
+        const DeviceTable src = seeded_table();
+        assert(save_history(path, src, hclock(kW, 1000000, "bootA")));
+        const std::string before = read_raw(path);
+        DeviceTable unchanged;
+        unchanged.add_history(key_of(9), cls_of(kAirTagSep), {kW - 10});
+        assert(load_history(path, unchanged, hclock(kW - 5, 1100000, "bootB")) == 0);
+        assert(unchanged.device_count() == 1 && sightings_of(unchanged, 9) == 1);
+        assert(!save_history(dir + "/nodir/sub/h.tsv", src, hclock(kW, 1, "bootA")));
+        assert(read_raw(path) == before);
+        assert(!save_history(path + "/inner.tsv", src, hclock(kW, 1, "bootA")));
+        assert(read_raw(path) == before);
+    }
+    {
+        const std::string sub = dir + "/sub";
+        const std::string p2 = sub + "/h.tsv";
+        const DeviceTable src = seeded_table();
+        assert(save_history(p2, src, hclock(kW, 1000000, "bootA")));
+        struct stat st;
+        assert(::stat(sub.c_str(), &st) == 0 && (st.st_mode & 0777) == 0700);
+        DeviceTable dst;
+        assert(load_history(p2, dst, hclock(kW + 1, 1001000, "bootA")) == 1);
+        std::remove(p2.c_str());
+        ::rmdir(sub.c_str());
+    }
+    {
+        const std::string text = [&] {
+            DeviceTable src;
+            src.add_history(key_of(3), cls_of(kPlain), {kW - 10});
+            src.add_history(key_of(4), cls_of(kAirTagSep), {});
+            assert(save_history(path, src, hclock(kW, 1000000, "bootA")));
+            return read_raw(path);
+        }();
+        assert(text.rfind("H 1 bootA ", 0) == 0);
+        assert(text.find("D 112233440003 ") != std::string::npos);
+        assert(text.find("112233440004") == std::string::npos);
+    }
+    {
+        setenv("BRUCE_TRACKER_HISTORY", "/x/y.tsv", 1);
+        assert(default_history_path() == "/x/y.tsv");
+        unsetenv("BRUCE_TRACKER_HISTORY");
+        setenv("HOME", "/home/u", 1);
+        assert(default_history_path() == "/home/u/.bruce/tracker_history.tsv");
+        const HistoryClock c = system_history_clock();
+        assert(c.wall_s > 0);
+    }
+
+    std::remove(path.c_str());
+    ::rmdir(dir.c_str());
+}
+
 int main() {
     test_classifier();
     test_line();
     test_table();
+    test_history();
     std::printf("tracker selfcheck: ok\n");
     return 0;
 }
