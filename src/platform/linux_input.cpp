@@ -266,6 +266,16 @@ uint32_t map_evdev_key(uint16_t code) {
             return 'c';
         case KEY_T:
             return 't';
+        // Arrow legends (fn + F/X/Z/C on the Cardputer matrix, or a USB
+        // keyboard): nav in menus, cursor/history in a focused text field.
+        case KEY_UP:
+            return LV_KEY_UP;
+        case KEY_DOWN:
+            return LV_KEY_DOWN;
+        case KEY_LEFT:
+            return LV_KEY_LEFT;
+        case KEY_RIGHT:
+            return LV_KEY_RIGHT;
         case KEY_ENTER:
         case KEY_KPENTER:
             return LV_KEY_ENTER;
@@ -347,6 +357,10 @@ uint32_t map_sym_key(uint16_t code) {
         case KEY_HIRAGANA: return '.';            // B
         case KEY_HENKAN: return '/';              // N
         case KEY_KATAKANAHIRAGANA: return '?';    // M
+        case KEY_UP: return LV_KEY_UP;            // F
+        case KEY_DOWN: return LV_KEY_DOWN;        // X
+        case KEY_LEFT: return LV_KEY_LEFT;        // Z
+        case KEY_RIGHT: return LV_KEY_RIGHT;      // C
         default: return 0;
     }
 }

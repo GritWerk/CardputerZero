@@ -46,7 +46,7 @@ bool strip_sudo_prefix(std::string& command) {
     if (stripped.rfind("sudo ", 0) != 0 && stripped != "sudo") {
         return false;
     }
-    command = trim(stripped.substr(5));
+    command = stripped.size() > 5 ? trim(stripped.substr(5)) : std::string();
     return true;
 }
 
@@ -107,16 +107,18 @@ void TerminalScreen::build_content(lv_obj_t* content) {
     lv_obj_set_style_text_font(log_label_, &lv_font_montserrat_12, 0);
     lv_label_set_text(log_label_,
                       "Bruce terminal - press OK (or Type) to start a command\n"
-                      "Enter runs it; 'sudo cmd' as root; Up/Down history; ESC leaves\n\n");
+                      "Enter runs it; 'sudo cmd' as root; fn+F/X history; ESC leaves\n\n");
 
     input_ta_ = lv_textarea_create(content);
     lv_obj_set_size(input_ta_, LV_PCT(100), kInputHeight);
     lv_obj_align(input_ta_, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_textarea_set_one_line(input_ta_, true);
+    lv_textarea_set_placeholder_text(input_ta_, "type a command | ESC brings the buttons back");
     lv_textarea_set_cursor_click_pos(input_ta_, true);
     lv_obj_set_style_text_font(input_ta_, &lv_font_montserrat_12, 0);
     lv_obj_set_style_border_width(input_ta_, 1, 0);
     lv_obj_add_event_cb(input_ta_, input_ready_cb, LV_EVENT_READY, this);
+    lv_obj_add_event_cb(input_ta_, input_key_cb, LV_EVENT_KEY, this);
     set_input_visible(false);
 
     // configure_common_nav claims slot 4 for the theme toggle, so it must run first.
@@ -141,12 +143,18 @@ void TerminalScreen::run_command() {
     lv_textarea_set_text(input_ta_, "");
     follow_tail_ = true;
     const bool as_root = strip_sudo_prefix(command);
+    if (command.empty()) {
+        append_log("usage: sudo <command>\n");
+        return;
+    }
     append_log(prompt_prefix(as_root) + command + "\n");
     start_command(command, as_root);
 }
 
 void TerminalScreen::start_command(const std::string& command, bool as_root) {
-    auto argv = model::terminal_command_argv(command, as_root);
+    // Each command is a fresh shell; start it in the home directory the
+    // prompt shows instead of the launcher's working directory.
+    auto argv = model::terminal_command_argv("cd 2>/dev/null; " + command, as_root);
     run_output_.clear();
     std::string stdin_payload;
     // Decide from the argv just built, not a second probe: with sudo's
@@ -473,6 +481,9 @@ void TerminalScreen::run_stop_cb(lv_event_t* event) {
     }
     if (self->runner_.running()) {
         self->runner_.stop();
+        // stop() ends the poll timer; show the tool's last output and any
+        // "did not exit" warning before the marker.
+        self->append_log(self->runner_.take_pending_output());
         self->append_log("\n[stopped]\n");
         self->update_run_label();
     } else {
@@ -530,6 +541,23 @@ void TerminalScreen::input_ready_cb(lv_event_t* event) {
     auto* self = static_cast<TerminalScreen*>(lv_event_get_user_data(event));
     if (self) {
         self->run_command();
+    }
+}
+
+void TerminalScreen::input_key_cb(lv_event_t* event) {
+    auto* self = static_cast<TerminalScreen*>(lv_event_get_user_data(event));
+    if (!self || !self->typing_) {
+        return;
+    }
+    auto* indev = lv_indev_active();
+    if (!indev) {
+        return;
+    }
+    const uint32_t key = lv_indev_get_key(indev);
+    if (key == LV_KEY_UP) {
+        self->recall_history(-1);
+    } else if (key == LV_KEY_DOWN) {
+        self->recall_history(1);
     }
 }
 

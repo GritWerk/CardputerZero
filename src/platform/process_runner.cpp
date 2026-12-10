@@ -10,6 +10,9 @@
 #include <cerrno>
 #include <cstring>
 
+#include <chrono>
+
+#include <poll.h>
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -19,6 +22,15 @@ namespace {
 
 constexpr size_t kReadChunkSize = 512;
 constexpr uint32_t kPollPeriodMs = 50;
+// stop(): how long the tool gets to exit after SIGTERM before SIGKILL, how
+// long the pipe gets to close after SIGKILL before the reader abandons it, and
+// how often the reader thread looks for that abandon request. The SIGTERM
+// grace must stay above the longest cleanup a native child does on SIGTERM
+// (Wardriving waits up to 2500 ms for its CSV sync and then reports the
+// result on the pipe).
+constexpr int kTermGraceMs = 4000;
+constexpr int kKillGraceMs = 500;
+constexpr int kReaderPollMs = 100;
 
 } // namespace
 
@@ -113,7 +125,8 @@ bool ProcessRunner::start(const std::vector<std::string>& argv, UpdateCallback o
     close(stdin_fds[0]);
     if (!stdin_payload.empty()) {
         size_t off = 0;
-        const std::string payload = stdin_payload + "\n";
+        const std::string payload =
+            stdin_payload.back() == '\n' ? stdin_payload : stdin_payload + "\n";
         while (off < payload.size()) {
             const ssize_t n = ::write(stdin_fds[1], payload.data() + off, payload.size() - off);
             if (n <= 0) {
@@ -136,15 +149,36 @@ bool ProcessRunner::start(const std::vector<std::string>& argv, UpdateCallback o
 }
 
 void ProcessRunner::stop() {
-    // ponytail: SIGTERM only. join_reader() blocks until the child's pipe
-    // closes, so a tool that *ignores* SIGTERM would hang the UI here. Every
-    // catalog tool respects it (timeout-wrapped ones self-limit); escalate to
-    // SIGKILL or a poll()-with-timeout reader loop if that ever stops holding.
-    if (running_ && child_pid_ > 0) {
-        kill(-child_pid_.load(), SIGTERM);
+    // SIGTERM first; a tool that ignores it gets SIGKILL after a grace period,
+    // and a descendant that left the group but still holds the pipe is
+    // abandoned, so Back/Stop can never hang the UI for more than ~4.5 s.
+    const auto wait_exit = [this](int ms) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        while (running_ && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return !running_;
+    };
+    const pid_t term_pid = child_pid_.load();
+    if (running_ && term_pid > 0) {
+        kill(-term_pid, SIGTERM);
+        if (!wait_exit(kTermGraceMs)) {
+            const pid_t pid = child_pid_.load();
+            if (pid > 0) {
+                kill(-pid, SIGKILL);
+            }
+            if (!wait_exit(kKillGraceMs)) {
+                // SIGKILL cannot reach a root tool behind sudo when the app is
+                // not root, so say so instead of reporting a clean stop.
+                abandon_ = true;
+                std::lock_guard<std::mutex> lock(mutex_);
+                pending_text_ += "\n[stop: the tool did not exit and may still be running]\n";
+            }
+        }
     }
 
     join_reader();
+    abandon_ = false;
 
     if (poll_timer_) {
         lv_timer_delete(poll_timer_);
@@ -173,8 +207,24 @@ std::string ProcessRunner::take_pending_output() {
 void ProcessRunner::reader_thread_main() {
     std::array<char, kReadChunkSize> buffer{};
 
-    ssize_t bytes_read;
-    while ((bytes_read = read(read_fd_, buffer.data(), buffer.size())) > 0) {
+    // poll() with a timeout instead of a bare blocking read(), so stop() can
+    // abandon a pipe that a stray descendant keeps open.
+    while (!abandon_) {
+        pollfd pfd{read_fd_, POLLIN, 0};
+        const int ready = poll(&pfd, 1, kReaderPollMs);
+        if (ready < 0 && errno != EINTR) {
+            break;
+        }
+        if (ready <= 0) {
+            continue;
+        }
+        const ssize_t bytes_read = read(read_fd_, buffer.data(), buffer.size());
+        if (bytes_read < 0 && errno == EINTR) {
+            continue;
+        }
+        if (bytes_read <= 0) {
+            break;
+        }
         std::lock_guard<std::mutex> lock(mutex_);
         pending_text_.append(buffer.data(), static_cast<size_t>(bytes_read));
     }
@@ -182,8 +232,10 @@ void ProcessRunner::reader_thread_main() {
     close(read_fd_);
     read_fd_ = -1;
 
+    // After an abandon the child may be unkillable (still alive), so do not
+    // block on it.
     int status = 0;
-    waitpid(child_pid_.load(), &status, 0);
+    waitpid(child_pid_.load(), &status, abandon_ ? WNOHANG : 0);
     child_pid_ = -1;
     running_ = false;
 

@@ -65,6 +65,7 @@ private:
     static void back_cb(lv_event_t* event);
     static void type_cb(lv_event_t* event);
     static void input_ready_cb(lv_event_t* event);
+    static void input_key_cb(lv_event_t* event);
     static void sudo_submit_cb(lv_event_t* event);
     static void sudo_cancel_cb(lv_event_t* event);
 
