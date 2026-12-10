@@ -1135,7 +1135,8 @@ std::vector<ToolAction> build_system_clock_actions() {
          {"sh", "-c",
           "export DEBIAN_FRONTEND=noninteractive; "
           "apt-get update 2>&1; "
-          "apt-get install -y nmap aircrack-ng mdk4 hostapd arp-scan dnsmasq "
+          // Own session: Stop/Back must not kill dpkg half way through.
+          "setsid -w apt-get install -y nmap aircrack-ng mdk4 hostapd arp-scan dnsmasq "
           "v4l-utils lirc alsa-utils dsniff 2>&1; echo; echo 'done.'"},
          true},
         {"QR code (this device URL)", "qrencode -t UTF8",
@@ -1145,8 +1146,9 @@ std::vector<ToolAction> build_system_clock_actions() {
          {"sh", "-c", "arecord -d 5 -f cd /tmp/bruce-rec.wav 2>&1 && echo 'saved /tmp/bruce-rec.wav' || "
           "echo 'needs a mic + alsa-utils (arecord)'"}},
         {"iButton read (1-Wire ROM)", "cat /sys/bus/w1/devices/*/id",
-         {"sh", "-c", "for d in /sys/bus/w1/devices/*/; do n=$(basename \"$d\"); "
-          "[ \"$n\" != w1_bus_master1 ] && echo \"iButton/1-Wire: $n\"; done 2>/dev/null || "
+         {"sh", "-c", "found=0; for d in /sys/bus/w1/devices/*/; do [ -d \"$d\" ] || continue; "
+          "n=$(basename \"$d\"); [ \"$n\" = w1_bus_master1 ] && continue; "
+          "echo \"iButton/1-Wire: $n\"; found=1; done; [ \"$found\" = 1 ] || "
           "echo 'no 1-Wire device (needs w1-gpio overlay + an iButton)'"}},
     };
 }
@@ -1686,11 +1688,22 @@ std::vector<ToolCategory>& mutable_catalog() {
             false,
             {
                 {"Detect gpiochips", "gpiodetect", {"gpiodetect"}},
-                {"Info gpiochip0", "gpioinfo gpiochip0", {"gpioinfo", "gpiochip0"}},
-                {"Read line 7", "gpioget gpiochip0 7", {"gpioget", "gpiochip0", "7"}},
-                {"Set line 7 = 1 (5s)", "gpioset --mode=time --sec=5 ... 7=1",
-                 {"gpioset", "--mode=time", "--sec=5", "gpiochip0", "7=1"}},
-                {"Monitor line 7", "gpiomon gpiochip0 7", {"gpiomon", "gpiochip0", "7"}},
+                // libgpiod 2.x (Debian 13) takes the chip as -c and dropped
+                // gpioset --mode; 1.x (Debian 12) takes it as the first
+                // positional. Each row probes --help and uses the right form.
+                {"Info gpiochip0", "gpioinfo gpiochip0",
+                 {"sh", "-c", "if gpioinfo --help 2>&1 | grep -q -- --chip; then gpioinfo -c gpiochip0; "
+                  "else gpioinfo gpiochip0; fi 2>&1"}},
+                {"Read line 7", "gpioget gpiochip0 7",
+                 {"sh", "-c", "if gpioget --help 2>&1 | grep -q -- --chip; then gpioget -c gpiochip0 7; "
+                  "else gpioget gpiochip0 7; fi 2>&1"}},
+                {"Set line 7 = 1 (5s)", "gpioset gpiochip0 7=1, released after 5 s",
+                 {"sh", "-c", "if gpioset --help 2>&1 | grep -q -- --chip; then "
+                  "gpioset -c gpiochip0 -t 5s,0 7=1; "
+                  "else gpioset --mode=time --sec=5 gpiochip0 7=1; fi 2>&1"}},
+                {"Monitor line 7", "gpiomon gpiochip0 7",
+                 {"sh", "-c", "if gpiomon --help 2>&1 | grep -q -- --chip; then exec gpiomon -c gpiochip0 7; "
+                  "else exec gpiomon gpiochip0 7; fi 2>&1"}},
             },
         },
         {
@@ -1702,12 +1715,21 @@ std::vector<ToolCategory>& mutable_catalog() {
                 {"List IR devices", "ls /dev/lirc*",
                  {"sh", "-c", "ls -l /dev/lirc* 2>/dev/null || "
                   "echo 'no /dev/lirc* - enable the gpio-ir / gpio-ir-tx overlay'"}},
-                {"IR receive (record 15s)", "ir-ctl -r -d /dev/lirc0",
-                 {"sh", "-c", "timeout 15 ir-ctl -r -d /dev/lirc1 2>&1 || timeout 15 ir-ctl -r "
-                  "-d /dev/lirc0 2>&1 || echo 'needs an IR receiver + v4l-utils (ir-ctl)'"}},
+                {"IR receive (one code, 15s)", "ir-ctl -1 -r, saved to /tmp/ir.txt",
+                 // --foreground keeps ir-ctl in the runner's process group so
+                 // Stop reaches it; the temp file keeps the last good capture
+                 // when a new attempt records nothing.
+                 {"sh", "-c", "t=$(mktemp) || { echo 'cannot create a temp file in /tmp'; exit 1; }; "
+                               "trap 'rm -f \"$t\"' EXIT; trap 'exit 143' TERM INT HUP; for d in /dev/lirc1 /dev/lirc0; do "
+                  "[ -e $d ] || continue; "
+                  "timeout --foreground 15 ir-ctl -1 --receive=\"$t\" -d $d 2>&1; "
+                  "[ -s \"$t\" ] && mv -f \"$t\" /tmp/ir.txt && { "
+                  "echo \"saved /tmp/ir.txt from $d:\"; cat /tmp/ir.txt; exit 0; }; done; "
+                  "rm -f \"$t\"; "
+                  "echo 'nothing captured - needs an IR receiver + v4l-utils (ir-ctl)'"}},
                 {"IR send last capture", "ir-ctl -d /dev/lirc0 --send=/tmp/ir.txt",
-                 {"sh", "-c", "[ -f /tmp/ir.txt ] && ir-ctl -d /dev/lirc0 --send=/tmp/ir.txt 2>&1 || "
-                  "echo 'capture first (redirect IR receive to /tmp/ir.txt), or use lirc/irsend'"}},
+                 {"sh", "-c", "if [ -s /tmp/ir.txt ]; then ir-ctl -d /dev/lirc0 --send=/tmp/ir.txt 2>&1; "
+                  "else echo 'no capture yet - run IR receive first'; fi"}},
                 {"TV-B-Gone (note)", "power-off code blast needs a code DB",
                  {"sh", "-c", "echo 'TV-B-Gone needs a per-brand IR code set. Capture codes with IR "
                   "receive, save under ~/.bruce/scripts as a sender script, then run from Scripts.'"}},

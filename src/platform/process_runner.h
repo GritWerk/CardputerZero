@@ -51,9 +51,9 @@ public:
     bool start(const std::vector<std::string>& argv, UpdateCallback on_update, void* owner,
                const std::string& stdin_payload = {});
 
-    // Sends SIGTERM to the process group and waits for the reader thread to
-    // finish. Safe to call when nothing is running. Must be called from the
-    // LVGL thread.
+    // Sends SIGTERM to the process group, escalates to SIGKILL after a short
+    // grace period, and waits (bounded) for the reader thread to finish. Safe
+    // to call when nothing is running. Must be called from the LVGL thread.
     void stop();
 
     bool running() const;
@@ -78,6 +78,7 @@ private:
     std::atomic<pid_t> child_pid_{-1};
     int read_fd_ = -1;
     std::atomic<bool> running_{false};
+    std::atomic<bool> abandon_{false}; // stop() gave up on the pipe closing
 };
 
 } // namespace platform

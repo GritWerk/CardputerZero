@@ -97,6 +97,7 @@ struct GpxWriter::Shared {
     // Worker-only state.
     int dir_fd = -1;
     int file_fd = -1;
+    bool footer_on_disk = false; // the file currently ends in a complete footer
     std::string filename;
 
     void run();
@@ -214,10 +215,32 @@ GpxWriter::Result GpxWriter::Shared::do_point(const Job& job) {
         }
     }
     r.filename = filename;
+    // The file ends in a footer after every point (see below); this point
+    // overwrites it. If the point fails part way, put the footer back so the
+    // earlier points stay a complete track.
+    const bool had_footer = footer_on_disk;
+    const off_t start = ::lseek(file_fd, 0, SEEK_CUR);
+    footer_on_disk = false;
     if (!write_all(file_fd, gpx_point(job.point.lat, job.point.lng, job.point.ele, job.point.hdop,
                                       job.point.sats))) {
+        const std::string footer = gpx_footer();
+        if (had_footer && start >= 0 && ::lseek(file_fd, start, SEEK_SET) == start &&
+            write_all(file_fd, footer) &&
+            ::ftruncate(file_fd, start + static_cast<off_t>(footer.size())) == 0) {
+            footer_on_disk = ::lseek(file_fd, start, SEEK_SET) == start;
+        }
         r.error = "Failed to write GPS file";
         return r;
+    }
+    // Keep the file a complete GPX after every point, so a killed app (or a
+    // power cut, once the data has reached the card) never leaves an
+    // unterminated track: write the footer now and step back, so the next
+    // point overwrites it. If it does not fit, the point still counts and
+    // do_finalize() reports the footer.
+    const off_t tail = ::lseek(file_fd, 0, SEEK_CUR);
+    if (tail >= 0) {
+        const bool wrote = write_all(file_fd, gpx_footer());
+        footer_on_disk = ::lseek(file_fd, tail, SEEK_SET) == tail && wrote;
     }
     r.ok = true;
 #else
@@ -239,7 +262,8 @@ GpxWriter::Result GpxWriter::Shared::do_finalize() {
     r.filename = filename;
     const int fd = file_fd;
     file_fd = -1;
-    const bool wrote = write_all(fd, gpx_footer());
+    const bool wrote = footer_on_disk || write_all(fd, gpx_footer());
+    footer_on_disk = false;
     const bool closed = ::close(fd) == 0;
     if (!wrote || !closed) {
         r.ok = false;

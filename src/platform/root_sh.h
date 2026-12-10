@@ -15,8 +15,10 @@ namespace platform {
 // authorizes exactly this binary, so no rule change is needed. Catalog scripts
 // are static literals; the Terminal screen additionally passes user-typed
 // commands through the same path - that grants nothing new, since the rule
-// already covers this binary with ANY argv. Replaces the process image on
-// success (signals/Stop button hit the real script).
+// already covers this binary with ANY argv. Stays alive as the script's
+// supervisor: on SIGTERM/SIGINT/SIGHUP, or when sudo dies, it stops the script's
+// whole process group (SIGTERM, then SIGKILL), since sudo relays Stop only to
+// this process. Returns the script's exit status.
 int root_sh_main(int argc, char** argv);
 
 } // namespace platform

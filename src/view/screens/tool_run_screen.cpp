@@ -88,6 +88,9 @@ void ToolRunScreen::build_content(lv_obj_t* content) {
 void ToolRunScreen::toggle_run() {
     if (runner_.running()) {
         runner_.stop();
+        // stop() ends the poll timer; show the tool's last output and any
+        // "did not exit" warning before the marker.
+        append_log(runner_.take_pending_output());
         append_log("\n[stopped]\n");
         update_run_label();
         return;
