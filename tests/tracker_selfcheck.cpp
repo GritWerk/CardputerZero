@@ -315,6 +315,38 @@ static void test_table() {
     }
     {
         DeviceTable t;
+        for (uint16_t i = 0; i < 252; ++i) make_low(t, i, i * 1000u);
+        feed(t, 252, kAirPodsSep, 200, 0);
+        feed(t, 253, kAirPodsSep, 100, 0);
+        feed(t, 254, kAirPodsSep, 300, 0);
+        feed(t, 255, kAirPodsSep, 400, 0);
+        assert(t.device_count() == 256);
+        feed(t, 300, kAirPodsSep, 6000000, 0);
+        assert(t.find(key_of(253)) == nullptr && t.find(key_of(252)) != nullptr);
+        feed(t, 301, kAirPodsSep, 6000001, 0);
+        assert(t.find(key_of(252)) == nullptr && t.find(key_of(254)) != nullptr);
+        assert(t.find(key_of(255)) != nullptr && t.find(key_of(0)) != nullptr);
+    }
+    {
+        DeviceTable t;
+        t.add_history(key_of(8), cls_of(kAirTagSep), {});
+        feed(t, 8, kAirTagSep, 300000, 0);
+        assert(t.find(key_of(8))->first_mono_ms == 300000);
+        assert(t.find(key_of(8))->run_start_mono_ms == 300000);
+        feed(t, 8, kAirTagSep, 600000, 300);
+        assert(t.find(key_of(8))->tier == Tier::None);
+        feed(t, 8, kAirTagSep, 900000, 600);
+        assert(t.find(key_of(8))->tier == Tier::Low);
+    }
+    {
+        DeviceTable t;
+        feed(t, 9, kAirTagSep, 1000000, 0);
+        feed(t, 9, kAirTagSep, 500000, 0);
+        assert(t.find(key_of(9))->last_mono_ms == 1000000);
+        assert(t.find(key_of(9))->tier == Tier::None);
+    }
+    {
+        DeviceTable t;
         t.add_history(key_of(5), cls_of(kAirTagSep), {0, 900});
         const DeviceEntry* h = t.find(key_of(5));
         assert(h->tier == Tier::None && h->reports == 0 && h->last_mono_ms == 0);

@@ -32,7 +32,8 @@ Tier follow_tier(const DeviceEntry& e, int64_t now_wall_s) {
         ++count;
     }
     if (count >= kMediumSightings && newest - oldest >= kMediumSpanS) return Tier::Medium;
-    if (e.last_mono_ms - e.run_start_mono_ms >= kLowRunMs) return Tier::Low;
+    const uint64_t run = e.last_mono_ms > e.run_start_mono_ms ? e.last_mono_ms - e.run_start_mono_ms : 0;
+    if (run >= kLowRunMs) return Tier::Low;
     return Tier::None;
 }
 
@@ -71,10 +72,16 @@ void DeviceTable::on_report(const Report& r, const Classification& c, int64_t wa
     } else {
         e = &it->second;
         if (c.network != Network::None) e->cls = c;
-        const uint64_t limit = e->cls.apple_kind == AppleKind::AirTag ? kAirTagRunGapMs : kRunGapMs;
-        const uint64_t gap = r.mono_ms > e->last_mono_ms ? r.mono_ms - e->last_mono_ms : 0;
-        if (gap > limit) e->run_start_mono_ms = r.mono_ms;
-        e->last_mono_ms = r.mono_ms;
+        if (e->reports == 0) {
+            e->first_mono_ms = r.mono_ms;
+            e->run_start_mono_ms = r.mono_ms;
+            e->last_mono_ms = r.mono_ms;
+        } else {
+            const uint64_t limit = e->cls.apple_kind == AppleKind::AirTag ? kAirTagRunGapMs : kRunGapMs;
+            const uint64_t gap = r.mono_ms > e->last_mono_ms ? r.mono_ms - e->last_mono_ms : 0;
+            if (gap > limit) e->run_start_mono_ms = r.mono_ms;
+            if (r.mono_ms > e->last_mono_ms) e->last_mono_ms = r.mono_ms;
+        }
     }
     ++e->reports;
     if (r.rssi != 127) e->last_rssi = r.rssi;
