@@ -9,6 +9,7 @@
 //       tests/tracker_selfcheck.cpp -o /tmp/tracker_check && /tmp/tracker_check
 
 #include "tracker_classifier.h"
+#include "hunt_filter.h"
 #include "tracker_history.h"
 #include "tracker_line.h"
 #include "tracker_table.h"
@@ -667,11 +668,125 @@ static void test_history() {
     ::rmdir(dir.c_str());
 }
 
+static void test_hunt() {
+    HuntFilter h;
+    assert(h.read(0).state == HuntState::NoData);
+    h.on_report(0, -80);
+    h.on_report(2000, -80);
+    h.on_report(4000, -60);
+    assert(h.read(4000).dbm == -80);
+    h.on_report(6000, -60);
+    assert(h.read(6000).dbm == -60);
+    assert(h.read(6000).peak_dbm == -60 && h.read(6000).best_dbm == -60);
+    h.on_report(8000, -90);
+    h.on_report(10000, -90);
+    assert(h.read(10000).dbm <= -60 && h.read(10000).dbm >= -64);
+    assert(h.read(12000).dbm == h.read(10000).dbm - 4);
+    assert(h.read(60000).dbm == -90);
+    assert(h.read(60000).state == HuntState::NoSignal);
+    assert(h.read(10000 + 3100).state == HuntState::Aging);
+    assert(h.read(10000 + 6100).state == HuntState::Lost);
+    assert(h.read(10000 + 3000).state == HuntState::Live);
+    assert(h.read(10000 + 6000).state == HuntState::Aging);
+    assert(h.read(10000 + 29999).state == HuntState::Lost);
+    assert(h.read(10000 + 30000).state == HuntState::NoSignal);
+    assert(h.read(10000 + 20000).dbm == -90);
+    assert(h.read(10000 + 20000).dbm < h.read(10000).dbm);
+    assert(h.read(9000).dbm == h.read(9000).dbm && h.read(9000).state == HuntState::Live);
+
+    HuntFilter first;
+    first.on_report(1000, -50);
+    assert(first.read(1000).dbm == -50 && first.read(1000).state == HuntState::Live);
+    assert(first.read(1000).interval_ms == 2000);
+
+    HuntFilter peak;
+    peak.on_report(0, -50);
+    peak.on_report(2000, -50);
+    peak.on_report(4000, -90);
+    peak.on_report(6000, -90);
+    peak.on_report(8000, -90);
+    assert(peak.read(8000).peak_dbm > peak.read(8000).dbm);
+    assert(peak.read(8000).best_dbm == -50);
+    assert(peak.read(30000).peak_dbm == -90);
+
+    HuntFilter g;
+    g.on_report(0, 127);
+    assert(g.read(0).state == HuntState::NoData);
+    g.on_report(0, 21);
+    assert(g.read(0).state == HuntState::NoData);
+    assert(g.history().empty());
+
+    HuntFilter t;
+    for (int i = 0; i < 5; i++) {
+        t.on_report(i * 2000, -85);
+    }
+    t.on_report(10000, -70);
+    t.on_report(12000, -70);
+    assert(t.read(12000).trend == HuntTrend::Closer);
+    assert(t.read(2000).trend == HuntTrend::Flat);
+
+    HuntFilter f;
+    for (int i = 0; i < 5; i++) {
+        f.on_report(i * 2000, -60);
+    }
+    f.on_report(10000, -85);
+    f.on_report(12000, -85);
+    f.on_report(14000, -85);
+    assert(f.read(14000).trend == HuntTrend::Farther);
+    assert(f.read(14000 + 2000).state != HuntState::NoData);
+
+    HuntFilter quiet;
+    for (int i = 0; i < 5; i++) {
+        quiet.on_report(i * 2000, -60);
+    }
+    quiet.on_report(10000, -85);
+    quiet.on_report(12000, -85);
+    assert(quiet.read(40000).trend == HuntTrend::Flat);
+
+    HuntFilter s;
+    for (int i = 0; i < 10; i++) {
+        s.on_report(i * 14000ULL, -75);
+    }
+    assert(s.read(9 * 14000ULL).interval_ms == 8000);
+
+    HuntFilter fast;
+    for (int i = 0; i < 5; i++) {
+        fast.on_report(i * 500ULL, -75);
+    }
+    assert(fast.read(2000).interval_ms == 2000);
+
+    assert(HuntFilter().read(0).bar_pct == 0);
+    HuntFilter b;
+    b.on_report(0, -30);
+    assert(b.read(0).bar_pct == 100);
+    HuntFilter m;
+    m.on_report(0, -60);
+    assert(m.read(0).bar_pct == 50);
+    HuntFilter lo;
+    lo.on_report(0, -100);
+    assert(lo.read(0).bar_pct == 0);
+
+    HuntFilter back;
+    back.on_report(5000, -70);
+    back.on_report(4000, -70);
+    assert(back.read(3000).dbm == -70 && back.read(3000).state == HuntState::Live);
+
+    HuntFilter old;
+    for (int i = 0; i < 80; i++) {
+        old.on_report(i * 2000ULL, -70);
+    }
+    assert(old.history().front().first + 120000 >= old.history().back().first);
+
+    h.reset();
+    assert(h.read(0).state == HuntState::NoData && h.history().empty());
+}
+
 int main() {
     test_classifier();
     test_line();
     test_table();
     test_history();
+    test_hunt();
     std::printf("tracker selfcheck: ok\n");
     return 0;
 }
