@@ -17,6 +17,7 @@
 #include "rfid_st25r.h"
 #include "rfid_mfrc522.h"
 #include "rfid_pn532.h"
+#include "tracker/tracker_listener.h"
 #include "wardrive.h"
 
 #include <algorithm>
@@ -136,6 +137,9 @@ int main(int argc, char** argv) {
         }
         cargs.push_back(nullptr);
         return platform::gps::gps_tracker_main(static_cast<int>(args.size()), cargs.data());
+    }
+    if (argc >= 2 && std::strcmp(argv[1], "--tracker-listen") == 0) {
+        return platform::tracker::tracker_listen_main(argc - 2, argv + 2);
     }
     // Bruce Wardriving: `--wardrive wifi|ble|both ...`, Wi-Fi / BLE scans with
     // the in-app GPS fix -> WiGLE 1.6 CSV in ~/BruceWardriving (wigle.net).

@@ -12,9 +12,11 @@
 #include "hunt_filter.h"
 #include "tracker_history.h"
 #include "tracker_line.h"
+#include "tracker_listener.h"
 #include "tracker_table.h"
 
 #undef NDEBUG
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
@@ -857,12 +859,74 @@ static void test_hunt() {
     assert(h.read(0).state == HuntState::NoData && h.history().empty());
 }
 
+static void test_mgmt_codec() {
+    assert(std::strcmp(kHandleFilePath, "/run/bruce-tracker-monitor") == 0);
+
+    auto p = build_add_monitor_payload();
+    assert(p.size() == 1 + 7 * 34 && p[0] == 7);
+    assert(p[1] == 0xFF && p[2] == 0 && p[3] == 2 && p[4] == 0x4C && p[5] == 0x00 && p[6] == 0);
+    assert(p[1 + 34] == 0x16 && p[1 + 34 + 2] == 2 && p[1 + 34 + 3] == 0xAA && p[1 + 34 + 4] == 0xFE);
+
+    const uint8_t patterns[7][3] = {
+        {0xFF, 0x4C, 0x00}, {0x16, 0xAA, 0xFE}, {0x16, 0x5A, 0xFD}, {0x16, 0xED, 0xFE},
+        {0x16, 0xEC, 0xFE}, {0x16, 0x33, 0xFE}, {0x16, 0xB2, 0xFC},
+    };
+    for (size_t i = 0; i < 7; i++) {
+        const uint8_t* q = p.data() + 1 + i * 34;
+        assert(q[0] == patterns[i][0] && q[1] == 0 && q[2] == 2);
+        assert(q[3] == patterns[i][1] && q[4] == patterns[i][2]);
+        for (size_t j = 5; j < 34; j++) {
+            assert(q[j] == 0);
+        }
+    }
+
+    const uint8_t ev[] = {0x01,0x00, 0xff,0xee,0xdd,0xcc,0xbb,0xaa, 0x02, 0xc2, 0,0,0,0, 0x04,0x00, 0x03,0x16,0xed,0xfe};
+    Report r;
+    assert(decode_monitor_event(ev, sizeof ev, 77, r));
+    assert(r.addr == (std::array<uint8_t,6>{0xaa,0xbb,0xcc,0xdd,0xee,0xff}) && r.addr_type == 2 && r.rssi == -62 && r.mono_ms == 77 && r.ad.size() == 4);
+    assert((r.ad == std::vector<uint8_t>{0x03, 0x16, 0xed, 0xfe}));
+    assert(!decode_monitor_event(ev, 15, 0, r));
+    uint8_t bad[sizeof ev];
+    memcpy(bad, ev, sizeof ev);
+    bad[14] = 0x40;
+    assert(!decode_monitor_event(bad, sizeof bad, 0, r));
+    bad[14] = 0x05;
+    assert(!decode_monitor_event(bad, sizeof bad, 0, r));
+    bad[14] = 0x00;
+    bad[15] = 0x01;
+    assert(!decode_monitor_event(bad, sizeof bad, 0, r));
+
+    uint8_t empty[16];
+    memcpy(empty, ev, 16);
+    empty[9] = 0x7f;
+    empty[14] = 0;
+    empty[15] = 0;
+    Report e;
+    e.ad = {1, 2, 3};
+    assert(decode_monitor_event(empty, sizeof empty, 5, e));
+    assert(e.ad.empty() && e.rssi == 127 && e.mono_ms == 5 && e.addr_type == 2);
+    assert(e.addr == (std::array<uint8_t,6>{0xaa,0xbb,0xcc,0xdd,0xee,0xff}));
+
+    std::vector<uint8_t> big(16 + 300);
+    memcpy(big.data(), ev, 16);
+    big[14] = 300 & 0xff;
+    big[15] = 300 >> 8;
+    for (size_t i = 0; i < 300; i++) {
+        big[16 + i] = static_cast<uint8_t>(i);
+    }
+    Report b;
+    assert(decode_monitor_event(big.data(), big.size(), 9, b));
+    assert(b.ad.size() == 255 && b.ad.front() == 0 && b.ad.back() == 254);
+    assert(!decode_monitor_event(big.data(), big.size() - 1, 9, b));
+}
+
 int main() {
     test_classifier();
     test_line();
     test_table();
     test_history();
     test_hunt();
+    test_mgmt_codec();
     std::printf("tracker selfcheck: ok\n");
     return 0;
 }
