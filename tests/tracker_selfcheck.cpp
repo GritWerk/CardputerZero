@@ -1009,6 +1009,99 @@ static void test_view_model() {
         assert(follow_selection({}, k1, true, 3) == 0);
         assert(follow_selection({k1, k3}, k3, false, 0) == 0);
     }
+
+    {
+        DeviceTable t;
+        feed(t, 1, kAirTagSep, 0, 0, -50);
+        feed(t, 2, kAirTagSep, 0, 0, -70);
+        t.add_history(key_of(3), cls_of(kAirTagSep), {1000, 2000, 3000});
+        const DeviceEntry* a = t.find(key_of(1));
+        const DeviceEntry* b = t.find(key_of(2));
+        const DeviceEntry* h = t.find(key_of(3));
+        TierAlerts al;
+        const std::vector<TierRow> both{{a, Tier::Medium}, {b, Tier::Medium}};
+        assert(al.next_rise(both) == a);
+        assert(al.next_rise(both) == b);
+        assert(al.next_rise(both) == nullptr);
+        assert(al.next_rise(both) == nullptr);
+        assert(al.next_rise({{a, Tier::None}, {b, Tier::Low}}) == nullptr);
+        const std::vector<TierRow> again{{a, Tier::Low}, {b, Tier::Medium}};
+        assert(al.next_rise(again) == a);
+        assert(al.next_rise(again) == b);
+        assert(al.next_rise(again) == nullptr);
+        assert(al.next_rise({{h, Tier::Medium}}) == nullptr);
+        assert(al.next_rise({{h, Tier::Medium}, {a, Tier::Medium}}) == a);
+        assert(al.next_rise({{h, Tier::Medium}, {a, Tier::Medium}}) == nullptr);
+    }
+
+    {
+        DeviceTable t;
+        t.add_history(key_of(5), cls_of(kAirTagSep), {kW - 3600, kW - 1800, kW - 100});
+        assert(t.tracker_rows(50000).size() == 1);
+        assert(live_tracker_rows(t, 50000).empty());
+        feed(t, 5, kAirTagSep, 50000, kW);
+        const std::vector<const DeviceEntry*> live = live_tracker_rows(t, 60000);
+        assert(live.size() == 1 && live[0]->key == key_of(5));
+        t.add_history(key_of(6), cls_of(kAirTagSep), {kW - 100});
+        feed(t, 2, kTile, 1000, kW);
+        assert(t.tracker_rows(60000).size() == 3);
+        assert(live_tracker_rows(t, 60000).size() == 2);
+    }
+
+    {
+        char tmpl[] = "/tmp/trkvm.XXXXXX";
+        char* made = mkdtemp(tmpl);
+        assert(made != nullptr);
+        const std::string dir = made;
+        const std::string path = dir + "/h.tsv";
+        HistoryLoad r = HistoryLoad::Loaded;
+        DeviceTable t;
+        assert(load_history(path, t, hclock(kW, 1000, "bootA"), r) == 0 && r == HistoryLoad::Absent);
+        r = HistoryLoad::Loaded;
+        assert(load_history("", t, hclock(kW, 1000, "bootA"), r) == 0 && r == HistoryLoad::Absent);
+
+        assert(save_history(path, seeded_table(), hclock(kW, 1000000, "bootA")));
+        assert(load_history(path, t, hclock(kW + 100, 1100000, "bootA"), r) == 1 && r == HistoryLoad::Loaded);
+        DeviceTable t2;
+        assert(load_history(path, t2, hclock(kMinValidWallS - 1, 1000, "bootB"), r) == 0 &&
+               r == HistoryLoad::Refused);
+        assert(load_history(path, t2, hclock(kW - 10, 1000, "bootB"), r) == 0 && r == HistoryLoad::Refused);
+        assert(t2.device_count() == 0);
+        write_raw(path, "garbage\n");
+        assert(load_history(path, t2, hclock(kW, 1000, "bootB"), r) == 0 && r == HistoryLoad::Refused);
+        write_raw(path, "");
+        assert(load_history(path, t2, hclock(kW, 1000, "bootB"), r) == 0 && r == HistoryLoad::Refused);
+        write_raw(path, "H 1 bootA " + std::to_string(kW) + " 1000000\n");
+        assert(load_history(path, t2, hclock(kW + 100, 1100000, "bootA"), r) == 0 && r == HistoryLoad::Loaded);
+        std::remove(path.c_str());
+        ::rmdir(dir.c_str());
+    }
+
+    {
+        assert(history_wall_valid(kMinValidWallS));
+        assert(!history_wall_valid(kMinValidWallS - 1));
+        assert(!history_wall_valid(0));
+        assert(rejected_history_path("/a/h.tsv") == "/a/h.tsv.rejected");
+
+        for (HistoryLoad load : {HistoryLoad::Absent, HistoryLoad::Loaded}) {
+            HistorySaveGate g(load);
+            assert(!g.needs_set_aside());
+            assert(g.may_save(kW));
+            assert(!g.may_save(kMinValidWallS - 1));
+        }
+        HistorySaveGate refused(HistoryLoad::Refused);
+        assert(refused.needs_set_aside());
+        assert(!refused.may_save(kW));
+        refused.set_aside_result(true);
+        assert(!refused.needs_set_aside());
+        assert(refused.may_save(kW));
+        assert(!refused.may_save(kMinValidWallS - 1));
+
+        HistorySaveGate failed(HistoryLoad::Refused);
+        failed.set_aside_result(false);
+        assert(!failed.needs_set_aside());
+        assert(!failed.may_save(kW));
+    }
 }
 
 int main() {

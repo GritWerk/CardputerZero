@@ -8,6 +8,8 @@
 
 #include "tracker_line.h"
 
+#include <algorithm>
+
 namespace platform::tracker {
 
 std::string age_text(uint64_t now_mono_ms, uint64_t since_mono_ms) {
@@ -63,6 +65,14 @@ size_t follow_selection(const std::vector<DeviceKey>& keys, const DeviceKey& key
     return prev_index < keys.size() ? prev_index : keys.size() - 1;
 }
 
+std::vector<const DeviceEntry*> live_tracker_rows(const DeviceTable& table, uint64_t now_mono_ms) {
+    std::vector<const DeviceEntry*> rows = table.tracker_rows(now_mono_ms);
+    rows.erase(std::remove_if(rows.begin(), rows.end(),
+                              [](const DeviceEntry* e) { return e->reports == 0; }),
+               rows.end());
+    return rows;
+}
+
 bool TierAlerts::rose(const DeviceEntry& e, Tier tier) {
     if (e.reports == 0) return false;
     if (tier == Tier::None) {
@@ -77,6 +87,50 @@ bool TierAlerts::rose(const DeviceEntry& e, Tier tier) {
     const bool up = tier > it->second;
     it->second = tier;
     return up;
+}
+
+const DeviceEntry* TierAlerts::next_rise(const std::vector<TierRow>& rows) {
+    const DeviceEntry* picked = nullptr;
+    for (const TierRow& row : rows) {
+        const DeviceEntry& e = *row.entry;
+        if (e.reports == 0) continue;
+        auto it = last_.find(e.key);
+        if (row.tier == Tier::None) {
+            if (it != last_.end()) last_.erase(it);
+            continue;
+        }
+        const bool up = it == last_.end() || row.tier > it->second;
+        if (!up) {
+            it->second = row.tier;
+        } else if (picked == nullptr) {
+            picked = &e;
+            last_[e.key] = row.tier;
+        }
+    }
+    return picked;
+}
+
+bool history_wall_valid(int64_t wall_s) {
+    return wall_s >= kMinValidWallS;
+}
+
+std::string rejected_history_path(const std::string& path) {
+    return path + ".rejected";
+}
+
+HistorySaveGate::HistorySaveGate(HistoryLoad load) : refused_(load == HistoryLoad::Refused) {}
+
+bool HistorySaveGate::needs_set_aside() const {
+    return refused_ && !set_aside_done_;
+}
+
+void HistorySaveGate::set_aside_result(bool ok) {
+    set_aside_done_ = true;
+    blocked_ = !ok;
+}
+
+bool HistorySaveGate::may_save(int64_t wall_s) const {
+    return history_wall_valid(wall_s) && !needs_set_aside() && !blocked_;
 }
 
 }  // namespace platform::tracker

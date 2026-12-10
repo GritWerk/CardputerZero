@@ -215,11 +215,26 @@ bool save_history(const std::string& path, const DeviceTable& table, const Histo
 }
 
 size_t load_history(const std::string& path, DeviceTable& table, const HistoryClock& now) {
+    HistoryLoad result = HistoryLoad::Absent;
+    return load_history(path, table, now, result);
+}
+
+size_t load_history(const std::string& path, DeviceTable& table, const HistoryClock& now,
+                    HistoryLoad& result) {
+    result = HistoryLoad::Absent;
     if (path.empty()) return 0;
     std::ifstream in(path, std::ios::binary);
-    if (!in) return 0;
+    if (!in) {
+        struct stat st;
+        if (::stat(path.c_str(), &st) == 0) result = HistoryLoad::Refused;
+        return 0;
+    }
     std::string line;
-    if (!std::getline(in, line) || line.size() > kMaxHistoryLine || !header_acceptable(line, now)) return 0;
+    if (!std::getline(in, line) || line.size() > kMaxHistoryLine || !header_acceptable(line, now)) {
+        result = HistoryLoad::Refused;
+        return 0;
+    }
+    result = HistoryLoad::Loaded;
     size_t loaded = 0;
     while (std::getline(in, line)) {
         DeviceKey key;

@@ -88,7 +88,9 @@ private:
     platform::tracker::DeviceTable table_;
     platform::tracker::TierAlerts alerts_;
     std::string history_path_;
+    platform::tracker::HistorySaveGate save_gate_;
     bool history_dirty_ = false;
+    bool save_failure_logged_ = false;
     uint64_t last_save_ms_ = 0;
 
     bool hunting_ = false;
