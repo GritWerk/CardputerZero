@@ -46,13 +46,13 @@ bool parse_rssi(const std::string& s, int& out) {
     return true;
 }
 
-bool split_fields(const std::string& line, std::vector<std::string>& f) {
+void split_fields(const std::string& line, std::vector<std::string>& f) {
     size_t start = 0;
     for (;;) {
         size_t sp = line.find(' ', start);
         if (sp == std::string::npos) {
             f.push_back(line.substr(start));
-            return true;
+            return;
         }
         f.push_back(line.substr(start, sp - start));
         start = sp + 1;

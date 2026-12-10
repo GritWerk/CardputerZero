@@ -148,10 +148,15 @@ static void test_line() {
     s2.feed(std::string(1025, 'x'), out);
     assert(out.empty());
     s2.feed("junk\nR 4 aabbccddeeff 1 0 -\n", out);
-    Report q;
-    bool found = false;
-    for (const auto& l : out) found = found || parse_line(l, q);
-    assert(found && q.mono_ms == 4);
+    assert(out.size() == 1 && out[0] == "R 4 aabbccddeeff 1 0 -");
+
+    LineSplitter s3;
+    out.clear();
+    s3.feed(std::string(1024, 'y') + "\n", out);
+    assert(out.size() == 1 && out[0].size() == 1024);
+    out.clear();
+    s3.feed(std::string(1025, 'y') + "\n", out);
+    assert(out.empty());
 }
 
 int main() {
