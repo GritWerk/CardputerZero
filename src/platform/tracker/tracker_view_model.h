@@ -6,9 +6,11 @@
 
 #pragma once
 
+#include "hunt_filter.h"
 #include "tracker_history.h"
 #include "tracker_table.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -58,5 +60,41 @@ private:
     bool set_aside_done_ = false;
     bool blocked_ = false;
 };
+
+constexpr size_t kHuntRingSize = 360;
+
+const char* hunt_state_text(HuntState s, bool listener_stopped);
+std::string hunt_number_text(const HuntReading& r);
+std::string hunt_peak_text(const HuntReading& r);
+const char* hunt_trend_text(HuntTrend t);
+bool hunt_reading_dimmed(HuntState s);
+int hunt_bar_fill_px(const HuntReading& r, int bar_width);
+int hunt_peak_mark_px(const HuntReading& r, int bar_width);
+std::string hunt_title_text(const DeviceEntry& e);
+
+class HuntRing {
+public:
+    void clear();
+    void push(const HuntReading& r);
+    size_t size() const;
+    bool valid(size_t i) const;
+    int dbm(size_t i) const;
+
+private:
+    size_t slot(size_t i) const;
+
+    std::array<int, kHuntRingSize> dbm_{};
+    std::array<bool, kHuntRingSize> valid_{};
+    size_t head_ = 0;
+    size_t count_ = 0;
+};
+
+struct HuntPlotPoint {
+    int x;
+    int y;
+    bool joined;
+};
+
+std::vector<HuntPlotPoint> hunt_plot_points(const HuntRing& ring, int width, int height);
 
 }  // namespace platform::tracker

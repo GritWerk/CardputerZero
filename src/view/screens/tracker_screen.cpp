@@ -33,6 +33,23 @@ constexpr const char* kStatusStopped = "listener stopped";
 constexpr const char* kEmptyText = "No trackers heard yet";
 constexpr const char* kFooterText = "No GPS: a tag that sits nearby can also show here";
 
+constexpr uint32_t kHuntTickMs = 250;
+constexpr int32_t kHuntLeft = 8;
+constexpr int32_t kHuntStateLeft = 200;
+constexpr int32_t kHuntNumberTop = 19;
+constexpr int32_t kHuntPeakLeft = 120;
+constexpr int32_t kHuntPeakTop = 24;
+constexpr int32_t kHuntBarTop = 46;
+constexpr int32_t kHuntBarWidth = 240;
+constexpr int32_t kHuntBarHeight = 10;
+constexpr int32_t kHuntMarkWidth = 2;
+constexpr int32_t kHuntMarkOverhang = 3;
+constexpr int32_t kHuntSideLeft = 256;
+constexpr int32_t kHuntPlotTop = 62;
+constexpr int32_t kHuntPlotWidth = 240;
+constexpr int32_t kHuntPlotHeight = 44;
+constexpr const char* kHuntSpanText = "last 90 s";
+
 uint64_t mono_now_ms() {
     timespec ts{};
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -75,6 +92,24 @@ const model::ToolAction* find_tracker_action(int category_index, int item_index)
     return nullptr;
 }
 
+lv_obj_t* hunt_label(lv_obj_t* parent, const lv_font_t* font, int32_t x, int32_t y) {
+    lv_obj_t* label = lv_label_create(parent);
+    lv_obj_set_style_text_font(label, font, 0);
+    lv_label_set_text(label, "");
+    lv_obj_set_pos(label, x, y);
+    return label;
+}
+
+lv_obj_t* hunt_box(lv_obj_t* parent, int32_t x, int32_t y, int32_t w, int32_t h) {
+    lv_obj_t* box = lv_obj_create(parent);
+    lv_obj_remove_style_all(box);
+    lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+    lv_obj_set_pos(box, x, y);
+    lv_obj_set_size(box, w, h);
+    return box;
+}
+
 } // namespace
 
 TrackerScreen::TrackerScreen(viewmodel::BaseViewModel& view_model, app::AssetManager& assets)
@@ -88,6 +123,7 @@ TrackerScreen::~TrackerScreen() {
         lv_timer_delete(tick_);
         tick_ = nullptr;
     }
+    release_hunt_view();
     persist_history(mono_now_ms(), true);
     if (sudo_group_) {
         lv_group_delete(sudo_group_);
@@ -309,7 +345,9 @@ void TrackerScreen::refresh() {
     if (status_) {
         lv_label_set_text(status_, tr::status_text(word, rows_.size(), table_.device_count()).c_str());
     }
-    render_rows();
+    if (!hunting_) {
+        render_rows();
+    }
     persist_history(now, false);
 }
 
@@ -404,10 +442,204 @@ void TrackerScreen::persist_history(uint64_t now_mono_ms, bool force) {
     }
 }
 
+// --- hunt -------------------------------------------------------------------
+
+void TrackerScreen::open_hunt() {
+    if (hunting_ || rows_.empty() || !content_root_) {
+        return;
+    }
+    const platform::tracker::DeviceKey key = rows_[selected_].key;
+    const platform::tracker::DeviceEntry* e = table_.find(key);
+    if (!e) {
+        return;
+    }
+    hunt_title_ = platform::tracker::hunt_title_text(*e);
+    hunt_key_ = key;
+    hunting_ = true;
+    hunt_.reset();
+    hunt_ring_.clear();
+
+    lv_obj_add_flag(title_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(status_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(footer_, LV_OBJ_FLAG_HIDDEN);
+    for (lv_obj_t* row : row_labels_) {
+        lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    build_hunt_view();
+    hunt_tick_ = lv_timer_create(&TrackerScreen::hunt_tick_cb, kHuntTickMs, this);
+    render_hunt(hunt_.read(mono_now_ms()));
+}
+
+void TrackerScreen::close_hunt() {
+    if (!hunting_) {
+        return;
+    }
+    hunting_ = false;
+    release_hunt_view();
+    lv_obj_clear_flag(title_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(status_, LV_OBJ_FLAG_HIDDEN);
+    render_rows();
+}
+
+void TrackerScreen::build_hunt_view() {
+    hunt_root_ = lv_obj_create(content_root_);
+    lv_obj_remove_style_all(hunt_root_);
+    lv_obj_clear_flag(hunt_root_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(hunt_root_, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_pos(hunt_root_, 0, 0);
+
+    hunt_title_label_ = hunt_label(hunt_root_, &lv_font_montserrat_14, kHuntLeft, 1);
+    lv_obj_set_width(hunt_title_label_, kHuntStateLeft - kHuntLeft);
+    lv_label_set_long_mode(hunt_title_label_, LV_LABEL_LONG_MODE_DOTS);
+    lv_label_set_text(hunt_title_label_, hunt_title_.c_str());
+
+    hunt_state_ = hunt_label(hunt_root_, &lv_font_montserrat_12, kHuntStateLeft, 3);
+    lv_obj_set_width(hunt_state_, view::kScreenWidth - kHuntStateLeft - kHuntLeft);
+    lv_label_set_long_mode(hunt_state_, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_align(hunt_state_, LV_TEXT_ALIGN_RIGHT, 0);
+
+    hunt_number_ = hunt_label(hunt_root_, &lv_font_montserrat_18, kHuntLeft, kHuntNumberTop);
+    hunt_peak_ = hunt_label(hunt_root_, &lv_font_montserrat_12, kHuntPeakLeft, kHuntPeakTop);
+
+    hunt_track_ = hunt_box(hunt_root_, kHuntLeft, kHuntBarTop, kHuntBarWidth, kHuntBarHeight);
+    hunt_fill_ = hunt_box(hunt_root_, kHuntLeft, kHuntBarTop, 0, kHuntBarHeight);
+    hunt_mark_ = hunt_box(hunt_root_, kHuntLeft, kHuntBarTop - kHuntMarkOverhang, kHuntMarkWidth,
+                          kHuntBarHeight + 2 * kHuntMarkOverhang);
+    hunt_trend_ = hunt_label(hunt_root_, &lv_font_montserrat_12, kHuntSideLeft, kHuntBarTop - 3);
+
+    hunt_pixels_ = lv_draw_buf_create(kHuntPlotWidth, kHuntPlotHeight, LV_COLOR_FORMAT_RGB565, LV_STRIDE_AUTO);
+    if (hunt_pixels_) {
+        hunt_canvas_ = lv_canvas_create(hunt_root_);
+        lv_obj_set_pos(hunt_canvas_, kHuntLeft, kHuntPlotTop);
+        lv_canvas_set_draw_buf(hunt_canvas_, hunt_pixels_);
+    }
+    hunt_span_ = hunt_label(hunt_root_, &lv_font_montserrat_12, kHuntSideLeft,
+                            kHuntPlotTop + kHuntPlotHeight - 16);
+    lv_label_set_text(hunt_span_, kHuntSpanText);
+}
+
+void TrackerScreen::release_hunt_view() {
+    if (hunt_tick_) {
+        lv_timer_delete(hunt_tick_);
+        hunt_tick_ = nullptr;
+    }
+    if (hunt_root_) {
+        lv_obj_delete(hunt_root_);
+        hunt_root_ = nullptr;
+    }
+    hunt_title_label_ = nullptr;
+    hunt_state_ = nullptr;
+    hunt_number_ = nullptr;
+    hunt_peak_ = nullptr;
+    hunt_track_ = nullptr;
+    hunt_fill_ = nullptr;
+    hunt_mark_ = nullptr;
+    hunt_trend_ = nullptr;
+    hunt_span_ = nullptr;
+    hunt_canvas_ = nullptr;
+    if (hunt_pixels_) {
+        lv_draw_buf_destroy(hunt_pixels_);
+        hunt_pixels_ = nullptr;
+    }
+}
+
+void TrackerScreen::hunt_tick_cb(lv_timer_t* timer) {
+    auto* self = static_cast<TrackerScreen*>(lv_timer_get_user_data(timer));
+    if (self && self->hunting_) {
+        const platform::tracker::HuntReading r = self->hunt_.read(mono_now_ms());
+        self->hunt_ring_.push(r);
+        self->render_hunt(r);
+    }
+}
+
+void TrackerScreen::render_hunt(const platform::tracker::HuntReading& r) {
+    namespace tr = platform::tracker;
+    if (!hunt_root_) {
+        return;
+    }
+    const auto pal = view::palette(view_model().is_dark_mode());
+    const bool dimmed = tr::hunt_reading_dimmed(r.state);
+    const lv_color_t reading_color = dimmed ? pal.text_disabled : pal.text;
+
+    lv_obj_set_style_text_color(hunt_title_label_, pal.text, 0);
+    lv_obj_set_style_text_color(hunt_state_, pal.text_disabled, 0);
+    lv_label_set_text(hunt_state_, tr::hunt_state_text(r.state, phase_ == Phase::Stopped));
+
+    lv_obj_set_style_text_color(hunt_number_, reading_color, 0);
+    lv_label_set_text(hunt_number_, tr::hunt_number_text(r).c_str());
+    lv_obj_set_style_text_color(hunt_peak_, pal.text_disabled, 0);
+    lv_label_set_text(hunt_peak_, tr::hunt_peak_text(r).c_str());
+
+    lv_obj_set_style_bg_color(hunt_track_, pal.surface, 0);
+    const int fill = tr::hunt_bar_fill_px(r, kHuntBarWidth);
+    if (fill > 0) {
+        lv_obj_set_width(hunt_fill_, fill);
+        lv_obj_set_style_bg_color(hunt_fill_, dimmed ? pal.text_disabled : pal.primary, 0);
+        lv_obj_clear_flag(hunt_fill_, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(hunt_fill_, LV_OBJ_FLAG_HIDDEN);
+    }
+    const int mark = tr::hunt_peak_mark_px(r, kHuntBarWidth);
+    if (mark >= 0) {
+        lv_obj_set_x(hunt_mark_, kHuntLeft + mark);
+        lv_obj_set_style_bg_color(hunt_mark_, pal.text, 0);
+        lv_obj_clear_flag(hunt_mark_, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(hunt_mark_, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    lv_obj_set_style_text_color(hunt_trend_, pal.text, 0);
+    lv_label_set_text(hunt_trend_, tr::hunt_trend_text(r.trend));
+    lv_obj_set_style_text_color(hunt_span_, pal.text_disabled, 0);
+
+    draw_hunt_plot(pal.primary, pal.background);
+}
+
+void TrackerScreen::draw_hunt_plot(lv_color_t line_color, lv_color_t background) {
+    if (!hunt_canvas_) {
+        return;
+    }
+    lv_canvas_fill_bg(hunt_canvas_, background, LV_OPA_COVER);
+    const std::vector<platform::tracker::HuntPlotPoint> points =
+        platform::tracker::hunt_plot_points(hunt_ring_, kHuntPlotWidth, kHuntPlotHeight);
+
+    lv_layer_t layer;
+    lv_canvas_init_layer(hunt_canvas_, &layer);
+    lv_draw_line_dsc_t dsc;
+    lv_draw_line_dsc_init(&dsc);
+    dsc.color = line_color;
+    dsc.width = 1;
+
+    std::vector<lv_point_precise_t> run;
+    run.reserve(points.size() + 1);
+    auto flush = [&]() {
+        if (run.size() == 1) {
+            const lv_point_precise_t only = run[0];
+            run.push_back({only.x + 1, only.y});
+        }
+        if (run.size() >= 2) {
+            dsc.points = run.data();
+            dsc.point_cnt = static_cast<int32_t>(run.size());
+            lv_draw_line(&layer, &dsc);
+        }
+        run.clear();
+    };
+    for (const auto& p : points) {
+        if (!p.joined) {
+            flush();
+        }
+        run.push_back({static_cast<lv_value_precise_t>(p.x), static_cast<lv_value_precise_t>(p.y)});
+    }
+    flush();
+    lv_canvas_finish_layer(hunt_canvas_, &layer);
+    lv_obj_invalidate(hunt_canvas_);
+}
+
 // --- navigation -------------------------------------------------------------
 
 void TrackerScreen::move_selection(int delta) {
-    if (rows_.empty()) {
+    if (hunting_ || rows_.empty()) {
         return;
     }
     const int count = static_cast<int>(rows_.size());
@@ -422,12 +654,24 @@ void TrackerScreen::move_selection(int delta) {
 }
 
 void TrackerScreen::select_current() {
-    if (phase_ == Phase::Stopped && !runner_.running()) {
+    if (runner_.running()) {
+        open_hunt();
+        return;
+    }
+    if (phase_ == Phase::Stopped) {
         start_listener();
     }
 }
 
 void TrackerScreen::handle_back() {
+    if (hunting_) {
+        close_hunt();
+        return;
+    }
+    leave_screen();
+}
+
+void TrackerScreen::leave_screen() {
     runner_.stop();
     persist_history(mono_now_ms(), true);
     view_model().go_back();
@@ -564,7 +808,7 @@ void TrackerScreen::sudo_cancel_cb(lv_event_t* event) {
     auto* self = static_cast<TrackerScreen*>(lv_event_get_user_data(event));
     if (self) {
         self->close_sudo_dialog();
-        self->handle_back();
+        self->leave_screen();
     }
 }
 

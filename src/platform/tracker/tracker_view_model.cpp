@@ -12,6 +12,14 @@
 
 namespace platform::tracker {
 
+namespace {
+
+int signal_pct(int dbm) {
+    return std::clamp((dbm + 90) * 100 / 60, 0, 100);
+}
+
+}  // namespace
+
 std::string age_text(uint64_t now_mono_ms, uint64_t since_mono_ms) {
     const uint64_t s = now_mono_ms > since_mono_ms ? (now_mono_ms - since_mono_ms) / 1000 : 0;
     if (s < 60) return std::to_string(s) + "s";
@@ -131,6 +139,95 @@ void HistorySaveGate::set_aside_result(bool ok) {
 
 bool HistorySaveGate::may_save(int64_t wall_s) const {
     return history_wall_valid(wall_s) && !needs_set_aside() && !blocked_;
+}
+
+const char* hunt_state_text(HuntState s, bool listener_stopped) {
+    if (listener_stopped) return "listener stopped";
+    switch (s) {
+        case HuntState::Live: return "live";
+        case HuntState::Aging: return "aging";
+        case HuntState::Lost: return "lost";
+        case HuntState::NoSignal: return "no signal";
+        default: return "waiting";
+    }
+}
+
+std::string hunt_number_text(const HuntReading& r) {
+    if (r.state == HuntState::NoData) return "...";
+    return std::to_string(r.dbm) + " dBm";
+}
+
+std::string hunt_peak_text(const HuntReading& r) {
+    if (r.state == HuntState::NoData) return "peak";
+    return "peak " + std::to_string(r.peak_dbm);
+}
+
+const char* hunt_trend_text(HuntTrend t) {
+    switch (t) {
+        case HuntTrend::Closer: return "closer";
+        case HuntTrend::Farther: return "farther";
+        default: return "";
+    }
+}
+
+bool hunt_reading_dimmed(HuntState s) {
+    return s == HuntState::Lost || s == HuntState::NoSignal;
+}
+
+int hunt_bar_fill_px(const HuntReading& r, int bar_width) {
+    if (r.state == HuntState::NoData || bar_width <= 0) return 0;
+    return std::clamp(r.bar_pct, 0, 100) * bar_width / 100;
+}
+
+int hunt_peak_mark_px(const HuntReading& r, int bar_width) {
+    if (r.state == HuntState::NoData || bar_width <= 0) return -1;
+    return std::min(signal_pct(r.best_dbm) * bar_width / 100, bar_width - 1);
+}
+
+std::string hunt_title_text(const DeviceEntry& e) {
+    return std::string("Hunt  ") + network_label(e.cls) + " " + addr_short(e.key.addr);
+}
+
+void HuntRing::clear() {
+    head_ = 0;
+    count_ = 0;
+}
+
+void HuntRing::push(const HuntReading& r) {
+    valid_[head_] = r.state == HuntState::Live || r.state == HuntState::Aging;
+    dbm_[head_] = r.dbm;
+    head_ = (head_ + 1) % kHuntRingSize;
+    if (count_ < kHuntRingSize) ++count_;
+}
+
+size_t HuntRing::size() const {
+    return count_;
+}
+
+size_t HuntRing::slot(size_t i) const {
+    return (head_ + kHuntRingSize - count_ + i) % kHuntRingSize;
+}
+
+bool HuntRing::valid(size_t i) const {
+    return i < count_ && valid_[slot(i)];
+}
+
+int HuntRing::dbm(size_t i) const {
+    return i < count_ ? dbm_[slot(i)] : 0;
+}
+
+std::vector<HuntPlotPoint> hunt_plot_points(const HuntRing& ring, int width, int height) {
+    std::vector<HuntPlotPoint> points;
+    if (width <= 0 || height <= 0) return points;
+    const size_t n = ring.size();
+    const size_t offset = kHuntRingSize - n;
+    for (size_t i = 0; i < n; ++i) {
+        if (!ring.valid(i)) continue;
+        const int x = static_cast<int>((offset + i) * static_cast<size_t>(width - 1) / (kHuntRingSize - 1));
+        const int y = (height - 1) - signal_pct(ring.dbm(i)) * (height - 1) / 100;
+        points.push_back({x, y, i > 0 && ring.valid(i - 1)});
+    }
+    return points;
 }
 
 }  // namespace platform::tracker

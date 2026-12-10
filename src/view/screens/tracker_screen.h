@@ -56,9 +56,18 @@ private:
     void apply_nav();
     void persist_history(uint64_t now_mono_ms, bool force);
 
+    void open_hunt();
+    void close_hunt();
+    void build_hunt_view();
+    void release_hunt_view();
+    static void hunt_tick_cb(lv_timer_t* timer);
+    void render_hunt(const platform::tracker::HuntReading& r);
+    void draw_hunt_plot(lv_color_t line_color, lv_color_t background);
+
     void move_selection(int delta);
     void select_current();
     void handle_back();
+    void leave_screen();
 
     void show_sudo_dialog();
     void close_sudo_dialog();
@@ -96,6 +105,8 @@ private:
     bool hunting_ = false;
     platform::tracker::DeviceKey hunt_key_;
     platform::tracker::HuntFilter hunt_;
+    platform::tracker::HuntRing hunt_ring_;
+    std::string hunt_title_;
 
     std::vector<RowView> rows_;
     bool any_tier_ = false;
@@ -111,6 +122,20 @@ private:
     lv_obj_t* footer_ = nullptr;
     lv_timer_t* tick_ = nullptr;
     std::unique_ptr<view::widgets::Toast> toast_;
+
+    lv_obj_t* hunt_root_ = nullptr;
+    lv_obj_t* hunt_title_label_ = nullptr;
+    lv_obj_t* hunt_state_ = nullptr;
+    lv_obj_t* hunt_number_ = nullptr;
+    lv_obj_t* hunt_peak_ = nullptr;
+    lv_obj_t* hunt_track_ = nullptr;
+    lv_obj_t* hunt_fill_ = nullptr;
+    lv_obj_t* hunt_mark_ = nullptr;
+    lv_obj_t* hunt_trend_ = nullptr;
+    lv_obj_t* hunt_span_ = nullptr;
+    lv_obj_t* hunt_canvas_ = nullptr;
+    lv_draw_buf_t* hunt_pixels_ = nullptr;
+    lv_timer_t* hunt_tick_ = nullptr;
 
     lv_obj_t* sudo_modal_ = nullptr;
     lv_obj_t* sudo_ta_ = nullptr;

@@ -1104,6 +1104,165 @@ static void test_view_model() {
     }
 }
 
+static HuntReading reading(HuntState state, int dbm = 0) {
+    HuntReading r;
+    r.state = state;
+    r.dbm = dbm;
+    return r;
+}
+
+static void test_hunt_view() {
+    assert(std::strcmp(hunt_state_text(HuntState::Live, false), "live") == 0);
+    assert(std::strcmp(hunt_state_text(HuntState::Aging, false), "aging") == 0);
+    assert(std::strcmp(hunt_state_text(HuntState::Lost, false), "lost") == 0);
+    assert(std::strcmp(hunt_state_text(HuntState::NoSignal, false), "no signal") == 0);
+    assert(std::strcmp(hunt_state_text(HuntState::NoData, false), "waiting") == 0);
+    for (HuntState s : {HuntState::NoData, HuntState::Live, HuntState::Aging, HuntState::Lost,
+                        HuntState::NoSignal}) {
+        assert(std::strcmp(hunt_state_text(s, true), "listener stopped") == 0);
+    }
+
+    assert(hunt_number_text(reading(HuntState::Live, -62)) == "-62 dBm");
+    assert(hunt_number_text(reading(HuntState::Aging, -5)) == "-5 dBm");
+    assert(hunt_number_text(reading(HuntState::Lost, -70)) == "-70 dBm");
+    assert(hunt_number_text(reading(HuntState::NoSignal, -71)) == "-71 dBm");
+    assert(hunt_number_text(reading(HuntState::NoData, -62)) == "...");
+
+    {
+        HuntReading r = reading(HuntState::Live, -62);
+        r.peak_dbm = -55;
+        assert(hunt_peak_text(r) == "peak -55");
+        r.state = HuntState::Lost;
+        assert(hunt_peak_text(r) == "peak -55");
+        r.state = HuntState::NoData;
+        assert(hunt_peak_text(r) == "peak");
+    }
+
+    assert(std::strcmp(hunt_trend_text(HuntTrend::Closer), "closer") == 0);
+    assert(std::strcmp(hunt_trend_text(HuntTrend::Farther), "farther") == 0);
+    assert(std::strcmp(hunt_trend_text(HuntTrend::Flat), "") == 0);
+
+    assert(!hunt_reading_dimmed(HuntState::NoData));
+    assert(!hunt_reading_dimmed(HuntState::Live));
+    assert(!hunt_reading_dimmed(HuntState::Aging));
+    assert(hunt_reading_dimmed(HuntState::Lost));
+    assert(hunt_reading_dimmed(HuntState::NoSignal));
+
+    {
+        HuntReading r = reading(HuntState::Live, -60);
+        r.bar_pct = 50;
+        assert(hunt_bar_fill_px(r, 240) == 120);
+        r.bar_pct = 37;
+        assert(hunt_bar_fill_px(r, 240) == 88);
+        r.bar_pct = 100;
+        assert(hunt_bar_fill_px(r, 240) == 240);
+        r.bar_pct = 0;
+        assert(hunt_bar_fill_px(r, 240) == 0);
+        r.bar_pct = 50;
+        assert(hunt_bar_fill_px(r, 0) == 0);
+        r.state = HuntState::Lost;
+        assert(hunt_bar_fill_px(r, 240) == 120);
+        r.state = HuntState::NoSignal;
+        assert(hunt_bar_fill_px(r, 240) == 120);
+        r.state = HuntState::NoData;
+        assert(hunt_bar_fill_px(r, 240) == 0);
+    }
+
+    {
+        HuntReading r = reading(HuntState::Live, -60);
+        r.best_dbm = -60;
+        assert(hunt_peak_mark_px(r, 240) == 120);
+        r.best_dbm = -55;
+        assert(hunt_peak_mark_px(r, 240) == 139);
+        r.best_dbm = -30;
+        assert(hunt_peak_mark_px(r, 240) == 239);
+        r.best_dbm = 0;
+        assert(hunt_peak_mark_px(r, 240) == 239);
+        r.best_dbm = -90;
+        assert(hunt_peak_mark_px(r, 240) == 0);
+        r.best_dbm = -100;
+        assert(hunt_peak_mark_px(r, 240) == 0);
+        r.best_dbm = -60;
+        assert(hunt_peak_mark_px(r, 0) == -1);
+        r.state = HuntState::Lost;
+        assert(hunt_peak_mark_px(r, 240) == 120);
+        r.state = HuntState::NoData;
+        assert(hunt_peak_mark_px(r, 240) == -1);
+    }
+
+    {
+        DeviceTable t;
+        feed(t, 1, kAirTagSep, 10000, 0, -58);
+        assert(hunt_title_text(*t.find(key_of(1))) == "Hunt  AirTag ..00:01");
+        feed(t, 2, kTile, 0, 0, -80);
+        assert(hunt_title_text(*t.find(key_of(2))) == "Hunt  Tile ..00:02");
+    }
+
+    {
+        assert(kHuntRingSize == 360);
+        HuntRing ring;
+        assert(ring.size() == 0);
+        assert(hunt_plot_points(ring, 240, 45).empty());
+
+        ring.push(reading(HuntState::Live, -60));
+        assert(ring.size() == 1);
+        std::vector<HuntPlotPoint> p = hunt_plot_points(ring, 240, 45);
+        assert(p.size() == 1);
+        assert(p[0].x == 239 && p[0].y == 22 && !p[0].joined);
+
+        ring.push(reading(HuntState::Aging, -30));
+        ring.push(reading(HuntState::Lost, -40));
+        ring.push(reading(HuntState::NoSignal, -40));
+        ring.push(reading(HuntState::NoData, 0));
+        ring.push(reading(HuntState::Live, -90));
+        assert(ring.size() == 6);
+        p = hunt_plot_points(ring, 240, 45);
+        assert(p.size() == 3);
+        assert(p[0].x == 235 && p[0].y == 22 && !p[0].joined);
+        assert(p[1].x == 236 && p[1].y == 0 && p[1].joined);
+        assert(p[2].x == 239 && p[2].y == 44 && !p[2].joined);
+
+        ring.push(reading(HuntState::Live, -100));
+        ring.push(reading(HuntState::Live, 10));
+        p = hunt_plot_points(ring, 240, 45);
+        assert(p.size() == 5);
+        assert(p[3].y == 44 && p[3].joined && p[4].y == 0 && p[4].joined && p[4].x == 239);
+
+        assert(hunt_plot_points(ring, 0, 45).empty());
+        assert(hunt_plot_points(ring, 240, 0).empty());
+
+        ring.clear();
+        assert(ring.size() == 0);
+        assert(hunt_plot_points(ring, 240, 45).empty());
+
+        for (size_t i = 0; i < kHuntRingSize; ++i) {
+            ring.push(reading(HuntState::Live, -90));
+        }
+        for (size_t i = 0; i < 40; ++i) {
+            ring.push(reading(HuntState::Live, -30));
+        }
+        assert(ring.size() == kHuntRingSize);
+        p = hunt_plot_points(ring, 240, 45);
+        assert(p.size() == kHuntRingSize);
+        assert(p.front().x == 0 && !p.front().joined);
+        assert(p.back().x == 239 && p.back().joined);
+        assert(p[319].y == 44 && p[320].y == 0 && p[320].joined);
+
+        ring.clear();
+        ring.push(reading(HuntState::Lost, -50));
+        for (size_t i = 0; i < kHuntRingSize; ++i) {
+            ring.push(reading(HuntState::Live, -60));
+        }
+        assert(ring.size() == kHuntRingSize);
+        p = hunt_plot_points(ring, 240, 45);
+        assert(p.size() == kHuntRingSize && !p.front().joined && p.front().x == 0);
+
+        ring.push(reading(HuntState::NoSignal, -60));
+        p = hunt_plot_points(ring, 240, 45);
+        assert(p.size() == kHuntRingSize - 1 && p.back().x < 239);
+    }
+}
+
 int main() {
     test_classifier();
     test_line();
@@ -1112,6 +1271,7 @@ int main() {
     test_hunt();
     test_mgmt_codec();
     test_view_model();
+    test_hunt_view();
     std::printf("tracker selfcheck: ok\n");
     return 0;
 }
