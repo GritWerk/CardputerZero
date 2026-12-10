@@ -692,7 +692,8 @@ static void test_hunt() {
     assert(h.read(10000 + 30000).state == HuntState::NoSignal);
     assert(h.read(10000 + 20000).dbm == -90);
     assert(h.read(10000 + 20000).dbm < h.read(10000).dbm);
-    assert(h.read(9000).dbm == h.read(9000).dbm && h.read(9000).state == HuntState::Live);
+    assert(h.read(9000).dbm == -64 && h.read(9000).dbm == h.read(10000).dbm);
+    assert(h.read(9000).state == HuntState::Live && h.read(9000).peak_dbm == h.read(10000).peak_dbm);
 
     HuntFilter first;
     first.on_report(1000, -50);
@@ -770,6 +771,81 @@ static void test_hunt() {
     back.on_report(5000, -70);
     back.on_report(4000, -70);
     assert(back.read(3000).dbm == -70 && back.read(3000).state == HuntState::Live);
+
+    {
+        HuntFilter ord;
+        ord.on_report(5000, -70);
+        ord.on_report(4000, -70);
+        assert(ord.history().size() == 2);
+        assert(ord.history().back().first == 5000);
+        assert(ord.read(5000).dbm == -70 && ord.read(5000).interval_ms == 2000);
+        assert(ord.read(5000).state == HuntState::Live);
+    }
+
+    {
+        HuntFilter p;
+        p.on_report(0, -50);
+        p.on_report(2000, -50);
+        p.on_report(4000, -90);
+        p.on_report(6000, -90);
+        p.on_report(8000, -90);
+        assert(p.read(11000).peak_dbm == -54);
+        assert(p.read(11001).peak_dbm == -54);
+        assert(p.read(11999).peak_dbm == -55);
+        assert(p.read(12000).peak_dbm == -56);
+        assert(p.read(11000).dbm == -64);
+    }
+
+    {
+        HuntFilter a;
+        a.on_report(0, -85);
+        a.on_report(2000, -60);
+        a.on_report(4000, -60);
+        assert(a.read(4000).trend == HuntTrend::Closer);
+        assert(a.read(3999).trend == HuntTrend::Flat);
+
+        HuntFilter c5;
+        c5.on_report(0, -80);
+        c5.on_report(2000, -75);
+        c5.on_report(4000, -75);
+        assert(c5.read(4000).trend == HuntTrend::Closer);
+        HuntFilter c4;
+        c4.on_report(0, -79);
+        c4.on_report(2000, -75);
+        c4.on_report(4000, -75);
+        assert(c4.read(4000).trend == HuntTrend::Flat);
+
+        HuntFilter f5;
+        f5.on_report(0, -70);
+        f5.on_report(2000, -75);
+        f5.on_report(4000, -75);
+        assert(f5.read(4000).trend == HuntTrend::Farther);
+        HuntFilter f4;
+        f4.on_report(0, -71);
+        f4.on_report(2000, -75);
+        f4.on_report(4000, -75);
+        assert(f4.read(4000).trend == HuntTrend::Flat);
+    }
+
+    {
+        HuntFilter edge;
+        for (int i = 0; i <= 60; i++) {
+            edge.on_report(i * 2000ULL, -70);
+        }
+        assert(edge.history().front().first == 0);
+        edge.on_report(122000, -70);
+        assert(edge.history().front().first == 2000);
+    }
+
+    {
+        HuntFilter top;
+        top.on_report(0, 20);
+        assert(top.read(0).state == HuntState::Live && top.read(0).dbm == 20);
+        assert(top.read(0).best_dbm == 20 && top.read(0).bar_pct == 100);
+        HuntFilter over;
+        over.on_report(0, 21);
+        assert(over.read(0).state == HuntState::NoData);
+    }
 
     HuntFilter old;
     for (int i = 0; i < 80; i++) {
