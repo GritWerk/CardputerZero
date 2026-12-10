@@ -9,11 +9,15 @@
 //       tests/tracker_selfcheck.cpp -o /tmp/tracker_check && /tmp/tracker_check
 
 #include "tracker_classifier.h"
+#include "tracker_line.h"
 
+#undef NDEBUG
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <vector>
 
 using namespace platform::tracker;
 
@@ -91,8 +95,68 @@ static void test_classifier() {
     assert(std::strcmp(network_label(classify(dult_short, sizeof dult_short)), "Tracker") == 0);
 }
 
+static void test_line() {
+    Report r;
+    r.mono_ms = 123456;
+    r.addr = {0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff};
+    r.addr_type = 2;
+    r.rssi = -62;
+    r.ad = {0x03, 0x16, 0xed, 0xfe};
+    assert(format_line(r) == "R 123456 aabbccddeeff 2 -62 0316edfe\n");
+    Report p;
+    assert(parse_line("R 123456 aabbccddeeff 2 -62 0316edfe", p) && p.ad == r.ad && p.rssi == -62 &&
+           p.addr == r.addr && p.mono_ms == 123456 && p.addr_type == 2);
+    assert(parse_line("R 1 aabbccddeeff 1 127 -", p) && p.ad.empty() && p.rssi == 127);
+    assert(parse_line("R 1 AABBCCDDEEFF 1 -128 0A", p) && p.addr == r.addr && p.ad.size() == 1);
+    assert(!parse_line("sudo: a password is required", p));
+    assert(!parse_line("R 1 aabbccddeeff 2 -62 031", p));
+    assert(!parse_line("R 1 aabbccddee 2 -62 03", p));
+    assert(!parse_line("R x aabbccddeeff 2 -62 03", p));
+    assert(!parse_line("", p));
+    assert(!parse_line("R 1 aabbccddeeff 2 -62 03 extra", p));
+    assert(!parse_line("R  1 aabbccddeeff 2 -62 03", p));
+    assert(!parse_line("R 1 aabbccddeeff 256 -62 03", p));
+    assert(!parse_line("R 1 aabbccddeeff 2 128 03", p));
+    assert(!parse_line("R 1 aabbccddeeff 2 -129 03", p));
+    assert(!parse_line("R 1 aabbccddeeff 2 -62 0g", p));
+    assert(!parse_line("R 1 aabbccddeeff 2 -62", p));
+    assert(!parse_line("R 1 aabbccddeeff 2 -62 03\n", p));
+    assert(!parse_line("R -1 aabbccddeeff 2 -62 03", p));
+    assert(!parse_line("R 99999999999999999999999 aabbccddeeff 2 -62 03", p));
+    assert(parse_line("R 1 aabbccddeeff 2 -62 " + std::string(510, 'a'), p) && p.ad.size() == 255);
+    assert(!parse_line("R 1 aabbccddeeff 2 -62 " + std::string(512, 'a'), p));
+
+    Report big;
+    big.ad.assign(255, 0x5a);
+    assert(parse_line(format_line(big).substr(0, format_line(big).size() - 1), p) && p.ad == big.ad);
+
+    LineSplitter s;
+    std::vector<std::string> out;
+    s.feed("R 1 aabbccddeeff 2 -6", out);
+    assert(out.empty());
+    s.feed("2 03\r\nnoise\nR 2 ", out);
+    assert(out.size() == 2 && out[0] == "R 1 aabbccddeeff 2 -62 03" && out[1] == "noise");
+    assert(addr_short(r.addr) == "..ee:ff");
+    assert(addr_text(r.addr) == "aa:bb:cc:dd:ee:ff");
+
+    out.clear();
+    s.feed("aabbccddeeff 1 0 -\n\nR 3 aabbccddeeff 1 0 -\n", out);
+    assert(out.size() == 2 && out[0] == "R 2 aabbccddeeff 1 0 -" && out[1] == "R 3 aabbccddeeff 1 0 -");
+
+    LineSplitter s2;
+    out.clear();
+    s2.feed(std::string(1025, 'x'), out);
+    assert(out.empty());
+    s2.feed("junk\nR 4 aabbccddeeff 1 0 -\n", out);
+    Report q;
+    bool found = false;
+    for (const auto& l : out) found = found || parse_line(l, q);
+    assert(found && q.mono_ms == 4);
+}
+
 int main() {
     test_classifier();
+    test_line();
     std::printf("tracker selfcheck: ok\n");
     return 0;
 }
