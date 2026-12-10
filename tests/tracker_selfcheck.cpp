@@ -5,8 +5,7 @@
 // Standalone self-check for the tracker detection modules. Not part of the
 // CMake build. Run manually:
 //
-//   g++ -std=c++17 -Wall -Wextra -Isrc/platform/tracker src/platform/tracker/*.cpp \
-//       tests/tracker_selfcheck.cpp -o /tmp/tracker_check && /tmp/tracker_check
+//   g++ -std=c++17 -Wall -Wextra -Isrc/platform/tracker src/platform/tracker/*.cpp tests/tracker_selfcheck.cpp -o /tmp/tracker_check && /tmp/tracker_check
 
 #include "tracker_classifier.h"
 #include "hunt_filter.h"
