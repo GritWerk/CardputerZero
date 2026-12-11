@@ -117,22 +117,38 @@ bool parse_device_line(const std::string& line, int64_t now_wall_s, DeviceKey& k
     return true;
 }
 
-bool header_acceptable(const std::string& line, const HistoryClock& now) {
+HistoryRefusal header_refusal(const std::string& line, const HistoryClock& now, int64_t& header_wall_s) {
     const std::vector<std::string> f = split(line, ' ');
-    if (f.size() != 5 || f[0] != "H" || f[1] != "1") return false;
+    if (f.size() != 5 || f[0] != "H" || f[1] != "1") return HistoryRefusal::Structural;
     int64_t wall_s = 0;
     uint64_t mono_ms = 0;
-    if (!parse_i64(f[3], wall_s) || !parse_u64(f[4], mono_ms)) return false;
-    if (now.wall_s < kMinValidWallS) return false;
-    if (wall_s > now.wall_s) return false;
+    if (!parse_i64(f[3], wall_s) || !parse_u64(f[4], mono_ms)) return HistoryRefusal::Structural;
+    header_wall_s = wall_s;
+    if (now.wall_s < kMinValidWallS) return HistoryRefusal::Clock;
+    if (wall_s > now.wall_s) return HistoryRefusal::Clock;
     if (!f[2].empty() && f[2] == now.boot_id) {
-        if (mono_ms > now.mono_ms) return false;
+        if (mono_ms > now.mono_ms) return HistoryRefusal::Structural;
         const int64_t wall_delta = now.wall_s - wall_s;
         const int64_t mono_delta = static_cast<int64_t>((now.mono_ms - mono_ms) / 1000);
         const int64_t drift = wall_delta - mono_delta;
-        if (drift > kClockJumpToleranceS || drift < -kClockJumpToleranceS) return false;
+        if (drift > kClockJumpToleranceS || drift < -kClockJumpToleranceS) return HistoryRefusal::Structural;
     }
-    return true;
+    return HistoryRefusal::None;
+}
+
+std::vector<int64_t> merge_sightings(const std::vector<int64_t>& live, const std::vector<int64_t>& file) {
+    std::vector<int64_t> out = live;
+    for (int64_t v : file) {
+        const bool clear = std::all_of(live.begin(), live.end(), [v](int64_t s) {
+            return v - s >= kSightingSpacingS || s - v >= kSightingSpacingS;
+        });
+        if (clear) out.push_back(v);
+    }
+    std::sort(out.begin(), out.end());
+    if (out.size() > kMaxHistorySightings) {
+        out.erase(out.begin(), out.end() - static_cast<std::ptrdiff_t>(kMaxHistorySightings));
+    }
+    return out;
 }
 
 }  // namespace
@@ -206,8 +222,9 @@ bool save_history(const std::string& path, const DeviceTable& table, const Histo
     }
     const std::string data = body.str();
     const bool wrote = std::fwrite(data.data(), 1, data.size(), f) == data.size();
+    const bool synced = wrote && std::fflush(f) == 0 && ::fsync(::fileno(f)) == 0;
     const bool closed = std::fclose(f) == 0;
-    if (!wrote || !closed || std::rename(tmp.c_str(), path.c_str()) != 0) {
+    if (!synced || !closed || std::rename(tmp.c_str(), path.c_str()) != 0) {
         std::remove(tmp.c_str());
         return false;
     }
@@ -221,20 +238,36 @@ size_t load_history(const std::string& path, DeviceTable& table, const HistoryCl
 
 size_t load_history(const std::string& path, DeviceTable& table, const HistoryClock& now,
                     HistoryLoad& result) {
-    result = HistoryLoad::Absent;
+    HistoryLoadInfo info;
+    const size_t loaded = load_history(path, table, now, info);
+    result = info.result;
+    return loaded;
+}
+
+size_t load_history(const std::string& path, DeviceTable& table, const HistoryClock& now,
+                    HistoryLoadInfo& info) {
+    info = HistoryLoadInfo{};
     if (path.empty()) return 0;
     std::ifstream in(path, std::ios::binary);
     if (!in) {
         struct stat st;
-        if (::stat(path.c_str(), &st) == 0) result = HistoryLoad::Refused;
+        if (::stat(path.c_str(), &st) == 0) {
+            info.result = HistoryLoad::Refused;
+            info.refusal = HistoryRefusal::Structural;
+        }
         return 0;
     }
     std::string line;
-    if (!std::getline(in, line) || line.size() > kMaxHistoryLine || !header_acceptable(line, now)) {
-        result = HistoryLoad::Refused;
+    HistoryRefusal refusal = HistoryRefusal::Structural;
+    if (std::getline(in, line) && line.size() <= kMaxHistoryLine) {
+        refusal = header_refusal(line, now, info.header_wall_s);
+    }
+    if (refusal != HistoryRefusal::None) {
+        info.result = HistoryLoad::Refused;
+        info.refusal = refusal;
         return 0;
     }
-    result = HistoryLoad::Loaded;
+    info.result = HistoryLoad::Loaded;
     size_t loaded = 0;
     while (std::getline(in, line)) {
         DeviceKey key;
@@ -242,6 +275,11 @@ size_t load_history(const std::string& path, DeviceTable& table, const HistoryCl
         std::vector<int64_t> sightings;
         if (!parse_device_line(line, now.wall_s, key, cls, sightings)) continue;
         if (sightings.empty()) continue;
+        if (const DeviceEntry* live = table.find(key); live != nullptr && live->reports > 0) {
+            const Classification live_cls = live->cls;
+            table.add_history(key, live_cls, merge_sightings(live->sightings, sightings));
+            continue;
+        }
         const size_t before = table.device_count();
         table.add_history(key, cls, sightings);
         if (table.device_count() > before) ++loaded;

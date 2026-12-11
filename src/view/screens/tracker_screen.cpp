@@ -141,7 +141,7 @@ void TrackerScreen::build_content(lv_obj_t* content) {
 
     history_path_ = platform::tracker::default_history_path();
     if (!history_path_.empty()) {
-        platform::tracker::HistoryLoad load = platform::tracker::HistoryLoad::Absent;
+        platform::tracker::HistoryLoadInfo load;
         platform::tracker::load_history(history_path_, table_,
                                         platform::tracker::system_history_clock(), load);
         save_gate_ = platform::tracker::HistorySaveGate(load);
@@ -279,6 +279,7 @@ void TrackerScreen::handle_line(const std::string& line, int64_t wall_s) {
     }
     if (tr::apply_report(table_, wall_watch_, r, c, wall_s)) {
         log_line("wall clock stepped; dropped dated sightings from this session");
+        retry_history_load(wall_s, true);
     }
     if (const tr::DeviceEntry* e = table_.find(key);
         e && !e->sightings.empty() && (before_count == 0 || e->sightings.back() != before_last) &&
@@ -316,6 +317,7 @@ void TrackerScreen::refresh() {
     const uint64_t now = mono_now_ms();
     const int64_t wall_s = static_cast<int64_t>(time(nullptr));
 
+    retry_history_load(wall_s, false);
     const std::vector<const tr::DeviceEntry*> entries = tr::live_tracker_rows(table_, now, wall_s);
     rows_.clear();
     any_tier_ = false;
@@ -424,8 +426,9 @@ void TrackerScreen::persist_history(uint64_t now_mono_ms, bool force) {
     }
     if (save_gate_.needs_set_aside()) {
         const std::string aside = platform::tracker::rejected_history_path(history_path_);
-        const bool moved = std::rename(history_path_.c_str(), aside.c_str()) == 0;
+        const int rc = std::rename(history_path_.c_str(), aside.c_str());
         const int err = errno;
+        const bool moved = platform::tracker::set_aside_succeeded(rc, err);
         save_gate_.set_aside_result(moved);
         if (!moved && !save_failure_logged_) {
             save_failure_logged_ = true;
@@ -441,6 +444,20 @@ void TrackerScreen::persist_history(uint64_t now_mono_ms, bool force) {
     } else if (!save_failure_logged_) {
         save_failure_logged_ = true;
         log_line("cannot save history to %s; retrying every 30 s", history_path_.c_str());
+    }
+}
+
+void TrackerScreen::retry_history_load(int64_t wall_s, bool stepped) {
+    if (history_path_.empty() || !save_gate_.retry_due(wall_s, stepped)) {
+        return;
+    }
+    platform::tracker::HistoryLoadInfo load;
+    platform::tracker::load_history(history_path_, table_, platform::tracker::system_history_clock(), load);
+    save_gate_.on_load(load);
+    if (load.result == platform::tracker::HistoryLoad::Loaded) {
+        log_line("history loaded after the clock settled");
+    } else if (save_gate_.needs_set_aside()) {
+        log_line("history refused on retry; setting it aside");
     }
 }
 

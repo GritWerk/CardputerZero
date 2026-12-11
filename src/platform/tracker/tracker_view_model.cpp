@@ -9,6 +9,7 @@
 #include "tracker_line.h"
 
 #include <algorithm>
+#include <cerrno>
 
 namespace platform::tracker {
 
@@ -148,7 +149,32 @@ std::string rejected_history_path(const std::string& path) {
     return path + ".rejected";
 }
 
+bool set_aside_succeeded(int rename_rc, int err) {
+    return rename_rc == 0 || err == ENOENT;
+}
+
 HistorySaveGate::HistorySaveGate(HistoryLoad load) : refused_(load == HistoryLoad::Refused) {}
+
+HistorySaveGate::HistorySaveGate(const HistoryLoadInfo& info) {
+    on_load(info);
+}
+
+void HistorySaveGate::on_load(const HistoryLoadInfo& info) {
+    const bool refused = info.result == HistoryLoad::Refused;
+    held_ = refused && info.refusal == HistoryRefusal::Clock;
+    refused_ = refused && !held_;
+    header_wall_s_ = info.header_wall_s;
+    set_aside_done_ = false;
+    blocked_ = false;
+}
+
+bool HistorySaveGate::held() const {
+    return held_;
+}
+
+bool HistorySaveGate::retry_due(int64_t wall_s, bool stepped) const {
+    return held_ && history_wall_valid(wall_s) && (stepped || wall_s >= header_wall_s_);
+}
 
 bool HistorySaveGate::needs_set_aside() const {
     return refused_ && !set_aside_done_;
@@ -160,7 +186,7 @@ void HistorySaveGate::set_aside_result(bool ok) {
 }
 
 bool HistorySaveGate::may_save(int64_t wall_s) const {
-    return history_wall_valid(wall_s) && !needs_set_aside() && !blocked_;
+    return history_wall_valid(wall_s) && !held_ && !needs_set_aside() && !blocked_;
 }
 
 const char* hunt_state_text(HuntState s, bool listener_stopped) {

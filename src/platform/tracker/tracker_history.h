@@ -20,6 +20,13 @@ constexpr size_t kMaxHistorySightings = 96;
 constexpr size_t kMaxHistoryLine = 4096;
 
 enum class HistoryLoad { Absent, Loaded, Refused };
+enum class HistoryRefusal { None, Structural, Clock };
+
+struct HistoryLoadInfo {
+    HistoryLoad result = HistoryLoad::Absent;
+    HistoryRefusal refusal = HistoryRefusal::None;
+    int64_t header_wall_s = 0;
+};
 
 struct HistoryClock {
     int64_t wall_s = 0;
@@ -33,5 +40,7 @@ bool save_history(const std::string& path, const DeviceTable& table, const Histo
 size_t load_history(const std::string& path, DeviceTable& table, const HistoryClock& now);
 size_t load_history(const std::string& path, DeviceTable& table, const HistoryClock& now,
                     HistoryLoad& result);
+size_t load_history(const std::string& path, DeviceTable& table, const HistoryClock& now,
+                    HistoryLoadInfo& info);
 
 }  // namespace platform::tracker

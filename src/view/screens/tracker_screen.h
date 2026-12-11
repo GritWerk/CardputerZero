@@ -55,6 +55,7 @@ private:
     void render_rows();
     void apply_nav();
     void persist_history(uint64_t now_mono_ms, bool force);
+    void retry_history_load(int64_t wall_s, bool stepped);
 
     void open_hunt();
     void close_hunt();

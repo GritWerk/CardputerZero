@@ -61,10 +61,15 @@ private:
 
 bool history_wall_valid(int64_t wall_s);
 std::string rejected_history_path(const std::string& path);
+bool set_aside_succeeded(int rename_rc, int err);
 
 class HistorySaveGate {
 public:
     explicit HistorySaveGate(HistoryLoad load = HistoryLoad::Absent);
+    explicit HistorySaveGate(const HistoryLoadInfo& info);
+    void on_load(const HistoryLoadInfo& info);
+    bool held() const;
+    bool retry_due(int64_t wall_s, bool stepped) const;
     bool needs_set_aside() const;
     void set_aside_result(bool ok);
     bool may_save(int64_t wall_s) const;
@@ -73,6 +78,8 @@ private:
     bool refused_ = false;
     bool set_aside_done_ = false;
     bool blocked_ = false;
+    bool held_ = false;
+    int64_t header_wall_s_ = 0;
 };
 
 constexpr size_t kHuntRingSize = 360;

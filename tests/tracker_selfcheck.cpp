@@ -16,8 +16,10 @@
 #include "tracker_view_model.h"
 
 #undef NDEBUG
+#include <algorithm>
 #include <array>
 #include <cassert>
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -1402,6 +1404,176 @@ static void test_low_decay() {
     assert(m.tracker_rows(1000000000, kW).size() == 1);
 }
 
+static void test_history_refusals() {
+    char tmpl[] = "/tmp/trkhold.XXXXXX";
+    char* made = mkdtemp(tmpl);
+    assert(made != nullptr);
+    const std::string dir = made;
+    const std::string path = dir + "/h.tsv";
+    const std::string small = "D 112233440001 1 2 1 2 " + std::to_string(kW - 100) + "\n";
+
+    {
+        HistoryLoadInfo info;
+        DeviceTable t;
+        assert(load_history(path, t, hclock(kW, 1000, "bootA"), info) == 0);
+        assert(info.result == HistoryLoad::Absent && info.refusal == HistoryRefusal::None);
+
+        assert(save_history(path, seeded_table(), hclock(kW, 1000000, "bootA")));
+        assert(load_history(path, t, hclock(kW + 100, 1100000, "bootA"), info) == 1);
+        assert(info.result == HistoryLoad::Loaded && info.refusal == HistoryRefusal::None);
+
+        const HistoryClock clocks[] = {hclock(kMinValidWallS - 1, 1000, "bootB"), hclock(kW - 10, 1000, "bootB"),
+                                       hclock(kW - 10, 1100000, "bootA")};
+        for (const HistoryClock& c : clocks) {
+            DeviceTable c2;
+            info = HistoryLoadInfo{};
+            assert(load_history(path, c2, c, info) == 0 && c2.device_count() == 0);
+            assert(info.result == HistoryLoad::Refused && info.refusal == HistoryRefusal::Clock);
+            assert(info.header_wall_s == kW);
+            HistoryLoad legacy = HistoryLoad::Absent;
+            assert(load_history(path, c2, c, legacy) == 0 && legacy == HistoryLoad::Refused);
+        }
+
+        const std::string structural[] = {
+            "garbage\n" + small,
+            "",
+            "H 2 bootA " + std::to_string(kW) + " 1000000\n" + small,
+            "H 1 " + std::string(5000, 'b') + " " + std::to_string(kW) + " 1000000\n" + small,
+            "H 1 bootA 9999999999999999999 1000000\n" + small,
+            "H 1 bootA " + std::to_string(kW) + " 9999999999999999999\n" + small,
+            "H 1 bootA " + std::to_string(kW) + "\n" + small,
+        };
+        for (const std::string& body : structural) {
+            write_raw(path, body);
+            DeviceTable s2;
+            info = HistoryLoadInfo{};
+            assert(load_history(path, s2, hclock(kW + 100, 1100000, "bootB"), info) == 0);
+            assert(info.result == HistoryLoad::Refused && info.refusal == HistoryRefusal::Structural);
+        }
+
+        assert(save_history(path, seeded_table(), hclock(kW, 1000000, "bootA")));
+        const HistoryClock same_boot[] = {hclock(kW + 3700, 1100000, "bootA"), hclock(kW + 100, 999999, "bootA")};
+        for (const HistoryClock& c : same_boot) {
+            DeviceTable s3;
+            info = HistoryLoadInfo{};
+            assert(load_history(path, s3, c, info) == 0 && s3.device_count() == 0);
+            assert(info.result == HistoryLoad::Refused && info.refusal == HistoryRefusal::Structural);
+        }
+    }
+
+    {
+        HistoryLoadInfo clock;
+        clock.result = HistoryLoad::Refused;
+        clock.refusal = HistoryRefusal::Clock;
+        clock.header_wall_s = kW;
+        HistorySaveGate g(clock);
+        assert(g.held() && !g.needs_set_aside());
+        assert(!g.may_save(kW + 10));
+        assert(!g.retry_due(kW - 1, false));
+        assert(g.retry_due(kW, false) && g.retry_due(kW + 50, false));
+        assert(g.retry_due(kW - 1000, true));
+        assert(!g.retry_due(kMinValidWallS - 1, true) && !g.retry_due(kMinValidWallS - 1, false));
+
+        g.on_load(clock);
+        assert(g.held() && !g.may_save(kW + 10));
+        HistoryLoadInfo loaded;
+        loaded.result = HistoryLoad::Loaded;
+        g.on_load(loaded);
+        assert(!g.held() && !g.needs_set_aside() && g.may_save(kW + 10));
+        assert(!g.retry_due(kW + 10, true));
+
+        HistorySaveGate h(clock);
+        HistoryLoadInfo structural;
+        structural.result = HistoryLoad::Refused;
+        structural.refusal = HistoryRefusal::Structural;
+        h.on_load(structural);
+        assert(!h.held() && h.needs_set_aside() && !h.may_save(kW + 10));
+        h.set_aside_result(true);
+        assert(h.may_save(kW + 10));
+
+        HistorySaveGate s(structural);
+        assert(!s.held() && s.needs_set_aside() && !s.retry_due(kW + 10, true));
+        HistoryLoadInfo absent;
+        HistorySaveGate a(absent);
+        assert(!a.held() && !a.needs_set_aside() && a.may_save(kW));
+        HistorySaveGate legacy(HistoryLoad::Refused);
+        assert(!legacy.held() && legacy.needs_set_aside());
+    }
+
+    {
+        DeviceTable src;
+        src.add_history(key_of(1), cls_of(kAirTagSep), {kW - 7200, kW - 3600, kW - 1000});
+        src.add_history(key_of(2), cls_of(kAirTagSep), {kW - 5000});
+        src.add_history(key_of(5), cls_of(kAirTagSep), {kW - 100});
+        assert(save_history(path, src, hclock(kW, 1000000, "bootA")));
+
+        DeviceTable live;
+        feed(live, 1, kAirTagSep, 5000, kW - 600);
+        feed(live, 4, kAirTagSep, 6000, kW - 600);
+        feed(live, 5, kAirPodsSep, 7000, kW - 600);
+        HistoryLoadInfo info;
+        assert(load_history(path, live, hclock(kW - 600, 8000, "bootB"), info) == 0);
+        HistorySaveGate g(info);
+        assert(g.held() && !g.retry_due(kW - 500, false));
+        assert((live.find(key_of(1))->sightings == std::vector<int64_t>{kW - 600}));
+        assert(live.device_count() == 3);
+
+        assert(g.retry_due(kW + 100, false));
+        assert(load_history(path, live, hclock(kW + 100, 708000, "bootB"), info) == 1);
+        g.on_load(info);
+        assert(!g.held() && g.may_save(kW + 100));
+        const DeviceEntry* e1 = live.find(key_of(1));
+        assert((e1->sightings == std::vector<int64_t>{kW - 7200, kW - 3600, kW - 600}));
+        assert(e1->reports == 1 && e1->last_mono_ms == 5000);
+        assert(follow_tier(*e1, kW + 100) == Tier::Medium);
+        assert((live.find(key_of(2))->sightings == std::vector<int64_t>{kW - 5000}));
+        assert(live.find(key_of(2))->reports == 0);
+        assert((live.find(key_of(4))->sightings == std::vector<int64_t>{kW - 600}));
+        const DeviceEntry* e5 = live.find(key_of(5));
+        assert(e5->reports == 1 && e5->cls.apple_kind == AppleKind::AirPods);
+        assert((e5->sightings == std::vector<int64_t>{kW - 100}));
+    }
+
+    {
+        std::vector<int64_t> file_s;
+        for (int64_t i = 0; i < 96; ++i) file_s.push_back(kW - 86000 + i * 800);
+        DeviceTable src;
+        src.add_history(key_of(1), cls_of(kAirTagSep), file_s);
+        assert(save_history(path, src, hclock(kW, 1000000, "bootA")));
+        DeviceTable live;
+        std::vector<int64_t> live_s;
+        for (int64_t k = 0; k < 10; ++k) {
+            feed(live, 1, kAirTagSep, static_cast<uint64_t>(k) * 900000, kW - 9000 + k * 900);
+            live_s.push_back(kW - 9000 + k * 900);
+        }
+        assert(live.find(key_of(1))->sightings == live_s);
+        HistoryLoadInfo info;
+        load_history(path, live, hclock(kW + 100, 9000000, "bootB"), info);
+        assert(info.result == HistoryLoad::Loaded);
+        const std::vector<int64_t>& got = live.find(key_of(1))->sightings;
+        assert(got.size() == kMaxHistorySightings);
+        assert(std::is_sorted(got.begin(), got.end()));
+        for (int64_t v : live_s) assert(std::find(got.begin(), got.end(), v) != got.end());
+        assert(got.front() == kW - 86000 + 10 * 800);
+    }
+
+    {
+        assert(set_aside_succeeded(0, 0));
+        assert(set_aside_succeeded(0, EACCES));
+        assert(set_aside_succeeded(-1, ENOENT));
+        assert(!set_aside_succeeded(-1, EACCES));
+        assert(!set_aside_succeeded(-1, EXDEV));
+        const std::string missing = dir + "/missing.tsv";
+        errno = 0;
+        const int rc = std::rename(missing.c_str(), rejected_history_path(missing).c_str());
+        const int err = errno;
+        assert(rc != 0 && err == ENOENT && set_aside_succeeded(rc, err));
+    }
+
+    std::remove(path.c_str());
+    ::rmdir(dir.c_str());
+}
+
 int main() {
     test_classifier();
     test_line();
@@ -1413,6 +1585,7 @@ int main() {
     test_hunt_view();
     test_wall_step();
     test_low_decay();
+    test_history_refusals();
     std::printf("tracker selfcheck: ok\n");
     return 0;
 }
