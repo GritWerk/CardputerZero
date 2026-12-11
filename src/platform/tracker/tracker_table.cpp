@@ -18,6 +18,34 @@ void drop_old_sightings(std::vector<int64_t>& s, int64_t now_wall_s) {
             s.end());
 }
 
+Tier decay_low(const DeviceEntry& e, Tier tier, uint64_t now_mono_ms) {
+    if (tier != Tier::Low || now_mono_ms <= e.last_mono_ms) return tier;
+    const uint64_t limit = e.cls.apple_kind == AppleKind::AirTag ? kAirTagRunGapMs : kRunGapMs;
+    return now_mono_ms - e.last_mono_ms > limit ? Tier::None : tier;
+}
+
+template <typename TierOf>
+std::vector<const DeviceEntry*> rows_by(const std::map<DeviceKey, DeviceEntry>& entries,
+                                        uint64_t now_mono_ms, TierOf tier_of) {
+    std::vector<std::pair<const DeviceEntry*, Tier>> rows;
+    for (const auto& kv : entries) {
+        const DeviceEntry& e = kv.second;
+        if (e.cls.network == Network::None) continue;
+        const Tier tier = tier_of(e);
+        const uint64_t age = now_mono_ms > e.last_mono_ms ? now_mono_ms - e.last_mono_ms : 0;
+        if (age > kRowFreshMs && tier == Tier::None) continue;
+        rows.emplace_back(&e, tier);
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
+        if (a.second != b.second) return a.second > b.second;
+        return a.first->last_rssi > b.first->last_rssi;
+    });
+    std::vector<const DeviceEntry*> out;
+    out.reserve(rows.size());
+    for (const auto& r : rows) out.push_back(r.first);
+    return out;
+}
+
 }  // namespace
 
 Tier follow_tier(const DeviceEntry& e, int64_t now_wall_s) {
@@ -35,6 +63,10 @@ Tier follow_tier(const DeviceEntry& e, int64_t now_wall_s) {
     const uint64_t run = e.last_mono_ms > e.run_start_mono_ms ? e.last_mono_ms - e.run_start_mono_ms : 0;
     if (run >= kLowRunMs) return Tier::Low;
     return Tier::None;
+}
+
+Tier follow_tier(const DeviceEntry& e, int64_t now_wall_s, uint64_t now_mono_ms) {
+    return decay_low(e, follow_tier(e, now_wall_s), now_mono_ms);
 }
 
 DeviceEntry* DeviceTable::make_room_and_create(const DeviceKey& key) {
@@ -103,19 +135,14 @@ void DeviceTable::add_history(const DeviceKey& key, const Classification& c,
 }
 
 std::vector<const DeviceEntry*> DeviceTable::tracker_rows(uint64_t now_mono_ms) const {
-    std::vector<const DeviceEntry*> rows;
-    for (const auto& kv : entries_) {
-        const DeviceEntry& e = kv.second;
-        if (e.cls.network == Network::None) continue;
-        const uint64_t age = now_mono_ms > e.last_mono_ms ? now_mono_ms - e.last_mono_ms : 0;
-        if (age > kRowFreshMs && e.tier == Tier::None) continue;
-        rows.push_back(&e);
-    }
-    std::stable_sort(rows.begin(), rows.end(), [](const DeviceEntry* a, const DeviceEntry* b) {
-        if (a->tier != b->tier) return a->tier > b->tier;
-        return a->last_rssi > b->last_rssi;
+    return rows_by(entries_, now_mono_ms,
+                   [now_mono_ms](const DeviceEntry& e) { return decay_low(e, e.tier, now_mono_ms); });
+}
+
+std::vector<const DeviceEntry*> DeviceTable::tracker_rows(uint64_t now_mono_ms, int64_t now_wall_s) const {
+    return rows_by(entries_, now_mono_ms, [now_mono_ms, now_wall_s](const DeviceEntry& e) {
+        return follow_tier(e, now_wall_s, now_mono_ms);
     });
-    return rows;
 }
 
 std::vector<const DeviceEntry*> DeviceTable::entries_with_sightings() const {

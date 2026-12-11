@@ -1360,6 +1360,48 @@ static void test_wall_step() {
     }
 }
 
+static void test_low_decay() {
+    DeviceTable t;
+    make_low(t, 1, 1000000, -60);
+    for (uint64_t k = 0; k < 5; ++k) feed(t, 7, kThirdPartySep, 1000000 + k * 150000, 0, -50);
+    const DeviceEntry* tag = t.find(key_of(1));
+    const DeviceEntry* third = t.find(key_of(7));
+    const uint64_t last = 1600000;
+    assert(tag->last_mono_ms == last && third->last_mono_ms == last);
+    assert(tag->tier == Tier::Low && third->tier == Tier::Low);
+    assert(follow_tier(*tag, 0) == Tier::Low && follow_tier(*third, 0) == Tier::Low);
+
+    assert(follow_tier(*tag, 0, last + 660000) == Tier::None);
+    assert(follow_tier(*tag, 0, last + 600000) == Tier::Low);
+    assert(follow_tier(*tag, 0, last + 300000) == Tier::Low);
+    assert(follow_tier(*tag, 0, last) == Tier::Low);
+    assert(follow_tier(*third, 0, last + 240000) == Tier::None);
+    assert(follow_tier(*third, 0, last + 180000) == Tier::Low);
+    assert(follow_tier(*third, 0, last + 120000) == Tier::Low);
+
+    assert(t.tracker_rows(last + 660000, 0).empty());
+    assert(t.tracker_rows(last + 660000).empty());
+    assert(live_tracker_rows(t, last + 660000, 0).empty());
+    for (const std::vector<const DeviceEntry*>& rows :
+         {t.tracker_rows(last + 240000, 0), t.tracker_rows(last + 240000), live_tracker_rows(t, last + 240000, 0)}) {
+        assert(rows.size() == 1 && rows[0] == tag);
+    }
+    const std::vector<const DeviceEntry*> both = t.tracker_rows(last + 60000, 0);
+    assert(both.size() == 2 && both[0] == third && both[1] == tag);
+
+    feed(t, 9, kAirPodsSep, last + 239000, 0, -20);
+    const std::vector<const DeviceEntry*> sorted = t.tracker_rows(last + 240000, 0);
+    assert(sorted.size() == 2 && sorted[0] == tag && sorted[1]->key == key_of(9));
+    const std::vector<const DeviceEntry*> faded = t.tracker_rows(last + 700000, 0);
+    assert(faded.empty());
+
+    const DeviceTable m = seeded_table();
+    const DeviceEntry* med = m.find(key_of(1));
+    assert(follow_tier(*med, kW, 1000000000) == Tier::Medium);
+    assert(follow_tier(*med, kW + 86400 - 3600 + 1, 1000000000) != Tier::Medium);
+    assert(m.tracker_rows(1000000000, kW).size() == 1);
+}
+
 int main() {
     test_classifier();
     test_line();
@@ -1370,6 +1412,7 @@ int main() {
     test_view_model();
     test_hunt_view();
     test_wall_step();
+    test_low_decay();
     std::printf("tracker selfcheck: ok\n");
     return 0;
 }

@@ -73,6 +73,15 @@ std::vector<const DeviceEntry*> live_tracker_rows(const DeviceTable& table, uint
     return rows;
 }
 
+std::vector<const DeviceEntry*> live_tracker_rows(const DeviceTable& table, uint64_t now_mono_ms,
+                                                  int64_t now_wall_s) {
+    std::vector<const DeviceEntry*> rows = table.tracker_rows(now_mono_ms, now_wall_s);
+    rows.erase(std::remove_if(rows.begin(), rows.end(),
+                              [](const DeviceEntry* e) { return e->reports == 0; }),
+               rows.end());
+    return rows;
+}
+
 bool WallStepWatch::stepped(int64_t wall_s, uint64_t mono_ms) {
     const int64_t offset = wall_s * 1000 - static_cast<int64_t>(mono_ms);
     if (!have_offset_) {

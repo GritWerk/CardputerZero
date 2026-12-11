@@ -316,7 +316,7 @@ void TrackerScreen::refresh() {
     const uint64_t now = mono_now_ms();
     const int64_t wall_s = static_cast<int64_t>(time(nullptr));
 
-    const std::vector<const tr::DeviceEntry*> entries = tr::live_tracker_rows(table_, now);
+    const std::vector<const tr::DeviceEntry*> entries = tr::live_tracker_rows(table_, now, wall_s);
     rows_.clear();
     any_tier_ = false;
     std::vector<tr::DeviceKey> keys;
@@ -324,7 +324,7 @@ void TrackerScreen::refresh() {
     std::vector<tr::TierRow> tiers;
     tiers.reserve(entries.size());
     for (const tr::DeviceEntry* e : entries) {
-        const tr::Tier tier = tr::follow_tier(*e, wall_s);
+        const tr::Tier tier = tr::follow_tier(*e, wall_s, now);
         const bool tiered = tier != tr::Tier::None;
         any_tier_ = any_tier_ || tiered;
         rows_.push_back({e->key, tr::row_text(*e, tier, now), tiered});

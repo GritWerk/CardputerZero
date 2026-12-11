@@ -58,6 +58,7 @@ public:
     void on_report(const Report& r, const Classification& c, int64_t wall_s);
     void add_history(const DeviceKey& key, const Classification& c, const std::vector<int64_t>& sightings);
     std::vector<const DeviceEntry*> tracker_rows(uint64_t now_mono_ms) const;
+    std::vector<const DeviceEntry*> tracker_rows(uint64_t now_mono_ms, int64_t now_wall_s) const;
     std::vector<const DeviceEntry*> entries_with_sightings() const;
     const DeviceEntry* find(const DeviceKey& key) const;
     size_t device_count() const;
@@ -70,5 +71,6 @@ private:
 };
 
 Tier follow_tier(const DeviceEntry& e, int64_t now_wall_s);
+Tier follow_tier(const DeviceEntry& e, int64_t now_wall_s, uint64_t now_mono_ms);
 
 }  // namespace platform::tracker

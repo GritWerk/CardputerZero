@@ -30,6 +30,8 @@ size_t follow_selection(const std::vector<DeviceKey>& keys, const DeviceKey& key
                         size_t prev_index);
 
 std::vector<const DeviceEntry*> live_tracker_rows(const DeviceTable& table, uint64_t now_mono_ms);
+std::vector<const DeviceEntry*> live_tracker_rows(const DeviceTable& table, uint64_t now_mono_ms,
+                                                  int64_t now_wall_s);
 
 class WallStepWatch {
 public:
