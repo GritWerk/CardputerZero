@@ -212,6 +212,7 @@ void TrackerScreen::start_listener() {
 void TrackerScreen::launch_listener(const std::vector<std::string>& argv,
                                     const std::string& stdin_payload) {
     splitter_ = platform::tracker::LineSplitter{};
+    last_unparsed_.clear();
     sudo_refused_ = false;
     sudo_rejected_ = false;
     if (!runner_.start(argv, &TrackerScreen::process_cb, this, stdin_payload)) {
@@ -264,6 +265,9 @@ void TrackerScreen::handle_line(const std::string& line, int64_t wall_s) {
 
     tr::Report r;
     if (!tr::parse_line(line, r)) {
+        if (tr::unparsed_output_line(line)) {
+            last_unparsed_ = line;
+        }
         return;
     }
     const tr::Classification c = tr::classify(r.ad.data(), r.ad.size());
@@ -298,6 +302,7 @@ void TrackerScreen::on_listener_exit() {
         show_sudo_dialog();
         return;
     }
+    error_text_ = platform::tracker::listener_exit_text(error_text_, last_unparsed_, runner_.exit_code());
     phase_ = Phase::Stopped;
     apply_nav();
     refresh();

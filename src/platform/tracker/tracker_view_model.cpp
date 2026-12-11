@@ -47,6 +47,25 @@ std::string toast_text(const DeviceEntry& e) {
     return std::string("Tracker staying with you: ") + network_label(e.cls) + " " + addr_short(e.key.addr);
 }
 
+bool unparsed_output_line(const std::string& line) {
+    if (line.find_first_not_of(" \t\r") == std::string::npos) return false;
+    if (line.rfind("S ready", 0) == 0 || line.rfind("tracker listener:", 0) == 0) return false;
+    Report r;
+    return !parse_line(line, r);
+}
+
+std::string listener_exit_text(const std::string& listener_line, const std::string& last_unparsed,
+                               int exit_code) {
+    if (!listener_line.empty()) return listener_line;
+    std::string out = last_unparsed;
+    while (!out.empty() && (out.back() == ' ' || out.back() == '\t' || out.back() == '\r')) out.pop_back();
+    if (exit_code > 0) {
+        if (!out.empty()) out += "  ";
+        out += "exit " + std::to_string(exit_code);
+    }
+    return out;
+}
+
 size_t first_visible_row(size_t selected, size_t first, size_t visible, size_t count) {
     if (visible == 0 || count <= visible) return 0;
     if (selected < first) first = selected;

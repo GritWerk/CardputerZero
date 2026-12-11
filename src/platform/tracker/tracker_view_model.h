@@ -24,6 +24,9 @@ const char* tier_text(Tier t);
 std::string row_text(const DeviceEntry& e, Tier tier, uint64_t now_mono_ms);
 std::string status_text(const std::string& status, size_t trackers, size_t devices);
 std::string toast_text(const DeviceEntry& e);
+bool unparsed_output_line(const std::string& line);
+std::string listener_exit_text(const std::string& listener_line, const std::string& last_unparsed,
+                               int exit_code);
 
 size_t first_visible_row(size_t selected, size_t first, size_t visible, size_t count);
 size_t follow_selection(const std::vector<DeviceKey>& keys, const DeviceKey& key, bool has_key,

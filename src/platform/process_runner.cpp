@@ -141,6 +141,7 @@ bool ProcessRunner::start(const std::vector<std::string>& argv, UpdateCallback o
     read_fd_ = pipe_fds[0];
     on_update_ = on_update;
     owner_ = owner;
+    exit_code_ = -1;
     running_ = true;
 
     reader_thread_ = std::thread(&ProcessRunner::reader_thread_main, this);
@@ -196,6 +197,10 @@ bool ProcessRunner::running() const {
     return running_;
 }
 
+int ProcessRunner::exit_code() const {
+    return exit_code_;
+}
+
 std::string ProcessRunner::take_pending_output() {
     std::lock_guard<std::mutex> lock(mutex_);
     std::string text;
@@ -235,7 +240,13 @@ void ProcessRunner::reader_thread_main() {
     // After an abandon the child may be unkillable (still alive), so do not
     // block on it.
     int status = 0;
-    waitpid(child_pid_.load(), &status, abandon_ ? WNOHANG : 0);
+    if (waitpid(child_pid_.load(), &status, abandon_ ? WNOHANG : 0) > 0) {
+        if (WIFEXITED(status)) {
+            exit_code_ = WEXITSTATUS(status);
+        } else if (WIFSIGNALED(status)) {
+            exit_code_ = 128 + WTERMSIG(status);
+        }
+    }
     child_pid_ = -1;
     running_ = false;
 

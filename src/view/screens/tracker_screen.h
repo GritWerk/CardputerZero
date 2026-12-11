@@ -90,6 +90,7 @@ private:
     platform::tracker::LineSplitter splitter_;
     std::vector<std::string> lines_;
     std::string error_text_;
+    std::string last_unparsed_;
     bool used_password_ = false;
     bool sudo_refused_ = false;
     bool sudo_rejected_ = false;

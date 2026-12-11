@@ -58,6 +58,10 @@ public:
 
     bool running() const;
 
+    // Exit status of the last child once it was reaped: its exit code, 128 +
+    // the signal number when a signal ended it, or -1 when unknown.
+    int exit_code() const;
+
     // Output the process wrote that the poll timer did not deliver before
     // stop() (stop() removes the timer). Call on the LVGL thread after stop().
     std::string take_pending_output();
@@ -78,6 +82,7 @@ private:
     std::atomic<pid_t> child_pid_{-1};
     int read_fd_ = -1;
     std::atomic<bool> running_{false};
+    std::atomic<int> exit_code_{-1};
     std::atomic<bool> abandon_{false}; // stop() gave up on the pipe closing
 };
 

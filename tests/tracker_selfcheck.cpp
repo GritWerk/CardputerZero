@@ -1574,6 +1574,39 @@ static void test_history_refusals() {
     ::rmdir(dir.c_str());
 }
 
+static void test_listener_exit_text() {
+    const std::string adapter = "tracker listener: no adapter";
+    assert(listener_exit_text(adapter, "Traceback", 3) == adapter);
+    assert(listener_exit_text("tracker listener: no adapter", "", 0) == "tracker listener: no adapter");
+    assert(listener_exit_text("", "ImportError: no module", 1) == "ImportError: no module  exit 1");
+    assert(listener_exit_text("", "killed by a signal", 137) == "killed by a signal  exit 137");
+    assert(listener_exit_text("", "bye", 0) == "bye");
+    assert(listener_exit_text("", "bye", -1) == "bye");
+    assert(listener_exit_text("", "bye \r", 2) == "bye  exit 2");
+    assert(listener_exit_text("", "", 2) == "exit 2");
+    assert(listener_exit_text("", "", 0).empty());
+    assert(listener_exit_text("", "", -1).empty());
+
+    assert(unparsed_output_line("Traceback (most recent call last):"));
+    assert(unparsed_output_line("R 1 aabbccddeeff 2 -62 031"));
+    assert(!unparsed_output_line("R 123456 aabbccddeeff 2 -62 0316edfe"));
+    assert(!unparsed_output_line("S ready hci0"));
+    assert(!unparsed_output_line("tracker listener: adapter busy"));
+    assert(!unparsed_output_line(""));
+    assert(!unparsed_output_line("  \r"));
+
+    std::string last;
+    for (const char* line : {"[sudo] note", "R 123456 aabbccddeeff 2 -62 0316edfe", "fatal: socket closed", "",
+                             "R 123456 aabbccddeeff 2 -62 0316edfe", "   "}) {
+        if (unparsed_output_line(line)) last = line;
+    }
+    assert(listener_exit_text("", last, 4) == "fatal: socket closed  exit 4");
+    for (const std::string& text : {listener_exit_text("", last, 4), listener_exit_text("", "", 9)}) {
+        assert(text.find("\xe2\x80\x93") == std::string::npos);
+        assert(text.find("\xe2\x80\x94") == std::string::npos);
+    }
+}
+
 int main() {
     test_classifier();
     test_line();
@@ -1586,6 +1619,7 @@ int main() {
     test_wall_step();
     test_low_decay();
     test_history_refusals();
+    test_listener_exit_text();
     std::printf("tracker selfcheck: ok\n");
     return 0;
 }
