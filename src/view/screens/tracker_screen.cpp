@@ -141,9 +141,10 @@ void TrackerScreen::build_content(lv_obj_t* content) {
 
     history_path_ = platform::tracker::default_history_path();
     if (!history_path_.empty()) {
+        const platform::tracker::HistoryClock clock = platform::tracker::system_history_clock();
+        boot_id_ = clock.boot_id;
         platform::tracker::HistoryLoadInfo load;
-        platform::tracker::load_history(history_path_, table_,
-                                        platform::tracker::system_history_clock(), load);
+        platform::tracker::load_history(history_path_, table_, clock, load);
         save_gate_ = platform::tracker::HistorySaveGate(load);
     }
 
@@ -282,8 +283,8 @@ void TrackerScreen::handle_line(const std::string& line, int64_t wall_s) {
         }
     }
     if (tr::apply_report(table_, wall_watch_, r, c, wall_s)) {
-        log_line("wall clock stepped; dropped dated sightings from this session");
-        retry_history_load(wall_s, true);
+        log_history_retry(tr::retry_held_history(table_, save_gate_, history_path_,
+                                                 tr::HistoryClock{wall_s, mono_now_ms(), boot_id_}, true));
     }
     if (const tr::DeviceEntry* e = table_.find(key);
         e && !e->sightings.empty() && (before_count == 0 || e->sightings.back() != before_last) &&
@@ -322,7 +323,8 @@ void TrackerScreen::refresh() {
     const uint64_t now = mono_now_ms();
     const int64_t wall_s = static_cast<int64_t>(time(nullptr));
 
-    retry_history_load(wall_s, false);
+    const tr::HistoryClock clock{wall_s, now, boot_id_};
+    log_history_retry(tr::history_tick(table_, wall_watch_, save_gate_, history_path_, clock));
     const std::vector<const tr::DeviceEntry*> entries = tr::live_tracker_rows(table_, now, wall_s);
     rows_.clear();
     any_tier_ = false;
@@ -452,14 +454,14 @@ void TrackerScreen::persist_history(uint64_t now_mono_ms, bool force) {
     }
 }
 
-void TrackerScreen::retry_history_load(int64_t wall_s, bool stepped) {
-    if (history_path_.empty() || !save_gate_.retry_due(wall_s, stepped)) {
+void TrackerScreen::log_history_retry(const platform::tracker::HistoryRetry& r) {
+    if (r.stepped) {
+        log_line("wall clock stepped; dropped dated sightings from this session");
+    }
+    if (!r.attempted) {
         return;
     }
-    platform::tracker::HistoryLoadInfo load;
-    platform::tracker::load_history(history_path_, table_, platform::tracker::system_history_clock(), load);
-    save_gate_.on_load(load);
-    if (load.result == platform::tracker::HistoryLoad::Loaded) {
+    if (r.result == platform::tracker::HistoryLoad::Loaded) {
         log_line("history loaded after the clock settled");
     } else if (save_gate_.needs_set_aside()) {
         log_line("history refused on retry; setting it aside");

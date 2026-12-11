@@ -55,7 +55,7 @@ private:
     void render_rows();
     void apply_nav();
     void persist_history(uint64_t now_mono_ms, bool force);
-    void retry_history_load(int64_t wall_s, bool stepped);
+    void log_history_retry(const platform::tracker::HistoryRetry& r);
 
     void open_hunt();
     void close_hunt();
@@ -100,6 +100,7 @@ private:
     platform::tracker::TierAlerts alerts_;
     platform::tracker::WallStepWatch wall_watch_;
     std::string history_path_;
+    std::string boot_id_;
     platform::tracker::HistorySaveGate save_gate_;
     bool history_dirty_ = false;
     bool save_failure_logged_ = false;

@@ -45,6 +45,7 @@ private:
     int64_t offset_ms_ = 0;
 };
 
+bool observe_wall_step(DeviceTable& table, WallStepWatch& watch, int64_t wall_s, uint64_t mono_ms);
 bool apply_report(DeviceTable& table, WallStepWatch& watch, const Report& r, const Classification& c,
                   int64_t wall_s);
 
@@ -84,6 +85,17 @@ private:
     bool held_ = false;
     int64_t header_wall_s_ = 0;
 };
+
+struct HistoryRetry {
+    bool stepped = false;
+    bool attempted = false;
+    HistoryLoad result = HistoryLoad::Absent;
+};
+
+HistoryRetry retry_held_history(DeviceTable& table, HistorySaveGate& gate, const std::string& path,
+                                const HistoryClock& now, bool stepped);
+HistoryRetry history_tick(DeviceTable& table, WallStepWatch& watch, HistorySaveGate& gate,
+                          const std::string& path, const HistoryClock& now);
 
 constexpr size_t kHuntRingSize = 360;
 

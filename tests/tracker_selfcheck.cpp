@@ -1607,6 +1607,76 @@ static void test_listener_exit_text() {
     }
 }
 
+static void test_history_tick() {
+    char tmpl[] = "/tmp/trktick.XXXXXX";
+    char* made = mkdtemp(tmpl);
+    assert(made != nullptr);
+    const std::string dir = made;
+    const std::string path = dir + "/h.tsv";
+    const Classification tag = cls_of(kAirTagSep);
+    const std::vector<int64_t> file2 = {kW - 7200, kW - 3600, kW - 1000};
+
+    DeviceTable src;
+    src.add_history(key_of(1), tag, {kW - 5000});
+    src.add_history(key_of(2), tag, file2);
+    assert(save_history(path, src, hclock(kW, 1000000, "bootA")));
+
+    const int64_t behind = kW - 40000;
+    DeviceTable live;
+    WallStepWatch w;
+    HistoryLoadInfo info;
+    assert(load_history(path, live, hclock(behind, 1000, "bootB"), info) == 0);
+    HistorySaveGate g(info);
+    assert(g.held());
+
+    assert(!apply_report(live, w, mk(1, 2000, -60), tag, behind + 1));
+    HistoryRetry r = history_tick(live, w, g, path, hclock(behind + 2, 3000, "bootB"));
+    assert(!r.stepped && !r.attempted && g.held());
+    assert(live.find(key_of(2)) == nullptr);
+
+    r = history_tick(live, w, g, path, hclock(kW + 100, 60000, "bootB"));
+    assert(r.stepped && r.attempted && r.result == HistoryLoad::Loaded);
+    assert(!g.held() && g.may_save(kW + 100));
+    assert((live.find(key_of(1))->sightings == std::vector<int64_t>{kW - 5000}));
+    assert(live.find(key_of(2))->sightings == file2);
+
+    r = history_tick(live, w, g, path, hclock(kW + 100, 60500, "bootB"));
+    assert(!r.stepped && !r.attempted);
+
+    assert(!apply_report(live, w, mk(1, 61000, -60), tag, kW + 101));
+    const DeviceEntry* e2 = live.find(key_of(2));
+    assert(e2 != nullptr && e2->sightings == file2);
+    assert(follow_tier(*e2, kW + 101) == Tier::Medium);
+    assert((live.find(key_of(1))->sightings == std::vector<int64_t>{kW - 5000, kW + 101}));
+
+    assert(g.may_save(kW + 101));
+    assert(save_history(path, live, hclock(kW + 101, 61000, "bootB")));
+    DeviceTable back;
+    HistoryLoadInfo again;
+    assert(load_history(path, back, hclock(kW + 200, 62000, "bootB"), again) == 2);
+    assert(again.result == HistoryLoad::Loaded);
+    assert(back.find(key_of(2))->sightings == file2);
+    assert((back.find(key_of(1))->sightings == std::vector<int64_t>{kW - 5000, kW + 101}));
+
+    DeviceTable quiet;
+    WallStepWatch qw;
+    HistoryLoadInfo qinfo;
+    assert(load_history(path, quiet, hclock(behind, 1000, "bootC"), qinfo) == 0);
+    HistorySaveGate qg(qinfo);
+    assert(qg.held());
+    r = history_tick(quiet, qw, qg, path, hclock(behind, 1000, "bootC"));
+    assert(!r.stepped && !r.attempted);
+    r = history_tick(quiet, qw, qg, path, hclock(kW + 200, 1000 + 40200000, "bootC"));
+    assert(!r.stepped && r.attempted && r.result == HistoryLoad::Loaded);
+    assert(quiet.find(key_of(2)) != nullptr && quiet.find(key_of(2))->sightings == file2);
+    assert(!retry_held_history(quiet, qg, path, hclock(kW + 300, 1000 + 40300000, "bootC"), true).attempted);
+    HistorySaveGate empty_gate(qinfo);
+    assert(!retry_held_history(quiet, empty_gate, "", hclock(kW + 300, 0, "bootC"), true).attempted);
+
+    std::remove(path.c_str());
+    ::rmdir(dir.c_str());
+}
+
 int main() {
     test_classifier();
     test_line();
@@ -1620,6 +1690,7 @@ int main() {
     test_low_decay();
     test_history_refusals();
     test_listener_exit_text();
+    test_history_tick();
     std::printf("tracker selfcheck: ok\n");
     return 0;
 }

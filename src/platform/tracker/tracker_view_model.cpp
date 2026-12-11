@@ -115,10 +115,15 @@ bool WallStepWatch::stepped(int64_t wall_s, uint64_t mono_ms) {
     return true;
 }
 
+bool observe_wall_step(DeviceTable& table, WallStepWatch& watch, int64_t wall_s, uint64_t mono_ms) {
+    const bool stepped = watch.stepped(wall_s, mono_ms);
+    if (stepped) table.drop_sightings();
+    return stepped;
+}
+
 bool apply_report(DeviceTable& table, WallStepWatch& watch, const Report& r, const Classification& c,
                   int64_t wall_s) {
-    const bool stepped = watch.stepped(wall_s, r.mono_ms);
-    if (stepped) table.drop_sightings();
+    const bool stepped = observe_wall_step(table, watch, wall_s, r.mono_ms);
     table.on_report(r, c, wall_s);
     return stepped;
 }
@@ -206,6 +211,25 @@ void HistorySaveGate::set_aside_result(bool ok) {
 
 bool HistorySaveGate::may_save(int64_t wall_s) const {
     return history_wall_valid(wall_s) && !held_ && !needs_set_aside() && !blocked_;
+}
+
+HistoryRetry retry_held_history(DeviceTable& table, HistorySaveGate& gate, const std::string& path,
+                                const HistoryClock& now, bool stepped) {
+    HistoryRetry r;
+    r.stepped = stepped;
+    if (path.empty() || !gate.retry_due(now.wall_s, stepped)) return r;
+    HistoryLoadInfo info;
+    load_history(path, table, now, info);
+    gate.on_load(info);
+    r.attempted = true;
+    r.result = info.result;
+    return r;
+}
+
+HistoryRetry history_tick(DeviceTable& table, WallStepWatch& watch, HistorySaveGate& gate,
+                          const std::string& path, const HistoryClock& now) {
+    const bool stepped = observe_wall_step(table, watch, now.wall_s, now.mono_ms);
+    return retry_held_history(table, gate, path, now, stepped);
 }
 
 const char* hunt_state_text(HuntState s, bool listener_stopped) {
