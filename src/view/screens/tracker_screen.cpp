@@ -277,7 +277,9 @@ void TrackerScreen::handle_line(const std::string& line, int64_t wall_s) {
             before_last = e->sightings.back();
         }
     }
-    table_.on_report(r, c, wall_s);
+    if (tr::apply_report(table_, wall_watch_, r, c, wall_s)) {
+        log_line("wall clock stepped; dropped dated sightings from this session");
+    }
     if (const tr::DeviceEntry* e = table_.find(key);
         e && !e->sightings.empty() && (before_count == 0 || e->sightings.back() != before_last) &&
         tr::history_wall_valid(wall_s)) {

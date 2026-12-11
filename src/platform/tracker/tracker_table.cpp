@@ -133,4 +133,16 @@ const DeviceEntry* DeviceTable::find(const DeviceKey& key) const {
 
 size_t DeviceTable::device_count() const { return entries_.size(); }
 
+void DeviceTable::drop_sightings() {
+    for (auto it = entries_.begin(); it != entries_.end();) {
+        if (it->second.reports == 0) {
+            it = entries_.erase(it);
+            continue;
+        }
+        it->second.sightings.clear();
+        it->second.tier = follow_tier(it->second, 0);
+        ++it;
+    }
+}
+
 }  // namespace platform::tracker

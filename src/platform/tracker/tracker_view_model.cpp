@@ -73,6 +73,27 @@ std::vector<const DeviceEntry*> live_tracker_rows(const DeviceTable& table, uint
     return rows;
 }
 
+bool WallStepWatch::stepped(int64_t wall_s, uint64_t mono_ms) {
+    const int64_t offset = wall_s * 1000 - static_cast<int64_t>(mono_ms);
+    if (!have_offset_) {
+        have_offset_ = true;
+        offset_ms_ = offset;
+        return false;
+    }
+    const int64_t drift = offset - offset_ms_;
+    if (drift <= kClockJumpToleranceS * 1000 && drift >= -kClockJumpToleranceS * 1000) return false;
+    offset_ms_ = offset;
+    return true;
+}
+
+bool apply_report(DeviceTable& table, WallStepWatch& watch, const Report& r, const Classification& c,
+                  int64_t wall_s) {
+    const bool stepped = watch.stepped(wall_s, r.mono_ms);
+    if (stepped) table.drop_sightings();
+    table.on_report(r, c, wall_s);
+    return stepped;
+}
+
 bool TierAlerts::rose(const DeviceEntry& e, Tier tier) {
     if (e.reports == 0) return false;
     if (tier == Tier::None) {

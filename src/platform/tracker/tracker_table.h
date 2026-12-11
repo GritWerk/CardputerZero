@@ -61,6 +61,7 @@ public:
     std::vector<const DeviceEntry*> entries_with_sightings() const;
     const DeviceEntry* find(const DeviceKey& key) const;
     size_t device_count() const;
+    void drop_sightings();
 
 private:
     DeviceEntry* make_room_and_create(const DeviceKey& key);

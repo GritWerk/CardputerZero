@@ -96,6 +96,7 @@ private:
 
     platform::tracker::DeviceTable table_;
     platform::tracker::TierAlerts alerts_;
+    platform::tracker::WallStepWatch wall_watch_;
     std::string history_path_;
     platform::tracker::HistorySaveGate save_gate_;
     bool history_dirty_ = false;

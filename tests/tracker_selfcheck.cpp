@@ -1291,6 +1291,75 @@ static void test_hunt_view() {
     }
 }
 
+static void test_wall_step() {
+    const Classification tag = cls_of(kAirTagSep);
+    {
+        DeviceTable t;
+        WallStepWatch w;
+        apply_report(t, w, mk(1, 0, -60), tag, kW);
+        apply_report(t, w, mk(1, 480000, -60), tag, kW + 480 + 1200);
+        apply_report(t, w, mk(1, 960000, -60), tag, kW + 960 + 1200);
+        const DeviceEntry* e = t.find(key_of(1));
+        assert(e->tier != Tier::Medium && follow_tier(*e, kW + 2160) != Tier::Medium);
+    }
+    {
+        DeviceTable t;
+        WallStepWatch w;
+        const bool s0 = apply_report(t, w, mk(1, 0, -60), tag, kW);
+        const bool s1 = apply_report(t, w, mk(1, 60000, -60), tag, kW + 1260);
+        const bool s2 = apply_report(t, w, mk(1, 960000, -60), tag, kW + 2160);
+        const DeviceEntry* e = t.find(key_of(1));
+        assert(e->tier != Tier::Medium && follow_tier(*e, kW + 2160) != Tier::Medium);
+        assert(!s0 && s1 && !s2);
+        assert((e->sightings == std::vector<int64_t>{kW + 1260, kW + 2160}));
+    }
+    {
+        DeviceTable t;
+        WallStepWatch w;
+        apply_report(t, w, mk(1, 0, -60), tag, kW + 3600);
+        apply_report(t, w, mk(1, 60000, -60), tag, kW + 60);
+        const DeviceEntry* e = t.find(key_of(1));
+        for (int64_t v : e->sightings) assert(v <= kW + 60);
+        assert((e->sightings == std::vector<int64_t>{kW + 60}));
+    }
+    {
+        WallStepWatch w;
+        assert(!w.stepped(kW, 0));
+        assert(!w.stepped(kW + 400, 100000));
+        assert(!w.stepped(kW + 100, 100000));
+        assert(w.stepped(kW + 401, 100000));
+        assert(!w.stepped(kW + 402, 101000));
+        assert(w.stepped(kW + 101, 101000));
+    }
+    {
+        DeviceTable t;
+        WallStepWatch w;
+        for (uint64_t k = 0; k < 5; ++k) {
+            apply_report(t, w, mk(1, k * 150000, -60), tag, kW + static_cast<int64_t>(k * 150));
+        }
+        assert(t.find(key_of(1))->tier == Tier::Low);
+        assert(apply_report(t, w, mk(1, 700000, -60), tag, kW + 700 + 3600));
+        assert(t.find(key_of(1))->tier == Tier::Low);
+        assert(t.find(key_of(1))->run_start_mono_ms == 0);
+    }
+    {
+        DeviceTable t;
+        WallStepWatch w;
+        t.add_history(key_of(5), tag, {kW - 3600, kW - 1800});
+        apply_report(t, w, mk(3, 0, -60), tag, kW);
+        apply_report(t, w, mk(3, 900000, -60), tag, kW + 900);
+        apply_report(t, w, mk(3, 1800000, -60), tag, kW + 1800);
+        apply_report(t, w, mk(2, 1800500, -60), cls_of(kTile), kW + 1800);
+        assert(t.find(key_of(3))->tier == Tier::Medium);
+        assert(apply_report(t, w, mk(4, 1801000, -60), tag, kW + 1801 + 3600));
+        assert(t.find(key_of(5)) == nullptr);
+        assert(t.find(key_of(3)) != nullptr && t.find(key_of(3))->sightings.empty());
+        assert(t.find(key_of(3))->tier != Tier::Medium);
+        assert(t.find(key_of(2)) != nullptr && t.find(key_of(2))->reports == 1);
+        assert((t.find(key_of(4))->sightings == std::vector<int64_t>{kW + 5401}));
+    }
+}
+
 int main() {
     test_classifier();
     test_line();
@@ -1300,6 +1369,7 @@ int main() {
     test_mgmt_codec();
     test_view_model();
     test_hunt_view();
+    test_wall_step();
     std::printf("tracker selfcheck: ok\n");
     return 0;
 }

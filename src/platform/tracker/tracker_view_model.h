@@ -31,6 +31,18 @@ size_t follow_selection(const std::vector<DeviceKey>& keys, const DeviceKey& key
 
 std::vector<const DeviceEntry*> live_tracker_rows(const DeviceTable& table, uint64_t now_mono_ms);
 
+class WallStepWatch {
+public:
+    bool stepped(int64_t wall_s, uint64_t mono_ms);
+
+private:
+    bool have_offset_ = false;
+    int64_t offset_ms_ = 0;
+};
+
+bool apply_report(DeviceTable& table, WallStepWatch& watch, const Report& r, const Classification& c,
+                  int64_t wall_s);
+
 struct TierRow {
     const DeviceEntry* entry;
     Tier tier;
