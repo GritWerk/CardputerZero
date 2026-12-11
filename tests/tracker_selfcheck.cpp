@@ -1261,6 +1261,34 @@ static void test_hunt_view() {
         p = hunt_plot_points(ring, 240, 45);
         assert(p.size() == kHuntRingSize - 1 && p.back().x < 239);
     }
+
+    for (int dbm : {-100, -90, -75, -60, -45, -31, -30, -20}) {
+        HuntFilter f;
+        f.on_report(10000, dbm);
+        f.on_report(11000, dbm);
+        f.on_report(12000, dbm);
+        const HuntReading r = f.read(12500);
+        assert(r.state == HuntState::Live && r.dbm == dbm && r.best_dbm == r.dbm);
+        assert(r.bar_pct == hunt_bar_pct(dbm));
+        for (int width : {240, 100, 37}) {
+            const int fill = hunt_bar_fill_px(r, width);
+            assert(hunt_peak_mark_px(r, width) == (fill < width ? fill : width - 1));
+        }
+    }
+    {
+        HuntFilter f;
+        f.on_report(10000, -30);
+        f.on_report(11000, -30);
+        f.on_report(12000, -30);
+        const HuntReading r = f.read(12500);
+        assert(hunt_bar_fill_px(r, 240) == 240 && hunt_peak_mark_px(r, 240) == 239);
+        HuntFilter g;
+        g.on_report(10000, -90);
+        g.on_report(11000, -90);
+        g.on_report(12000, -90);
+        const HuntReading s = g.read(12500);
+        assert(hunt_bar_fill_px(s, 240) == 0 && hunt_peak_mark_px(s, 240) == 0);
+    }
 }
 
 int main() {

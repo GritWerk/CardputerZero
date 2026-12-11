@@ -26,6 +26,8 @@ struct HuntReading {
     uint32_t interval_ms = 2000;
 };
 
+int hunt_bar_pct(int dbm);
+
 class HuntFilter {
 public:
     void reset();

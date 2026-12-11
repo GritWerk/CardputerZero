@@ -43,12 +43,12 @@ uint64_t median_gap(std::vector<uint64_t> v) {
     return v[(v.size() - 1) / 2];
 }
 
-int bar_for(int dbm) {
+}  // namespace
+
+int hunt_bar_pct(int dbm) {
     int pct = (dbm + 90) * 100 / 60;
     return std::clamp(pct, 0, 100);
 }
-
-}  // namespace
 
 void HuntFilter::reset() {
     entries_.clear();
@@ -130,7 +130,7 @@ HuntReading HuntFilter::read(uint64_t now) const {
     const int64_t now_mdb = displayed_mdb_at(last, now);
     r.dbm = to_dbm(now_mdb);
     r.best_dbm = best_dbm_;
-    r.bar_pct = bar_for(r.dbm);
+    r.bar_pct = hunt_bar_pct(r.dbm);
 
     int64_t peak = now_mdb;
     const uint64_t win_start = elapsed(kPeakMs, now);

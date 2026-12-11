@@ -12,14 +12,6 @@
 
 namespace platform::tracker {
 
-namespace {
-
-int signal_pct(int dbm) {
-    return std::clamp((dbm + 90) * 100 / 60, 0, 100);
-}
-
-}  // namespace
-
 std::string age_text(uint64_t now_mono_ms, uint64_t since_mono_ms) {
     const uint64_t s = now_mono_ms > since_mono_ms ? (now_mono_ms - since_mono_ms) / 1000 : 0;
     if (s < 60) return std::to_string(s) + "s";
@@ -181,7 +173,7 @@ int hunt_bar_fill_px(const HuntReading& r, int bar_width) {
 
 int hunt_peak_mark_px(const HuntReading& r, int bar_width) {
     if (r.state == HuntState::NoData || bar_width <= 0) return -1;
-    return std::min(signal_pct(r.best_dbm) * bar_width / 100, bar_width - 1);
+    return std::min(hunt_bar_pct(r.best_dbm) * bar_width / 100, bar_width - 1);
 }
 
 std::string hunt_title_text(const DeviceEntry& e) {
@@ -224,7 +216,7 @@ std::vector<HuntPlotPoint> hunt_plot_points(const HuntRing& ring, int width, int
     for (size_t i = 0; i < n; ++i) {
         if (!ring.valid(i)) continue;
         const int x = static_cast<int>((offset + i) * static_cast<size_t>(width - 1) / (kHuntRingSize - 1));
-        const int y = (height - 1) - signal_pct(ring.dbm(i)) * (height - 1) / 100;
+        const int y = (height - 1) - hunt_bar_pct(ring.dbm(i)) * (height - 1) / 100;
         points.push_back({x, y, i > 0 && ring.valid(i - 1)});
     }
     return points;
