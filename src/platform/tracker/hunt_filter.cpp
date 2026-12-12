@@ -18,6 +18,7 @@ constexpr uint64_t kTrendMs = 4000;
 constexpr uint64_t kNoSignalMs = 30000;
 constexpr size_t kMedianRaw = 3;
 constexpr size_t kMaxGaps = 8;
+constexpr uint64_t kMinGapMs = 100;
 constexpr int64_t kFallMdbPerMs = 2;
 constexpr int kTrendDb = 5;
 
@@ -80,9 +81,12 @@ void HuntFilter::on_report(uint64_t mono_ms, int rssi) {
     uint64_t t = mono_ms;
     if (!entries_.empty()) {
         t = std::max(mono_ms, entries_.back().ms);
-        gaps_.push_back(elapsed(entries_.back().ms, t));
-        if (gaps_.size() > kMaxGaps) {
-            gaps_.erase(gaps_.begin());
+        const uint64_t gap = elapsed(entries_.back().ms, t);
+        if (gap >= kMinGapMs) {
+            gaps_.push_back(gap);
+            if (gaps_.size() > kMaxGaps) {
+                gaps_.erase(gaps_.begin());
+            }
         }
     }
     if (!has_best_ || rssi > best_dbm_) {

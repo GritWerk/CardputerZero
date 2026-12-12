@@ -34,13 +34,14 @@ std::string row_text(const DeviceEntry& e, Tier tier, uint64_t now_mono_ms) {
     const std::string state = state_label(e.cls.state);
     if (!state.empty()) out += "  " + state;
     if (e.last_rssi != 127) out += "  " + std::to_string(e.last_rssi);
-    out += "  seen " + age_text(now_mono_ms, e.first_mono_ms);
+    out += "  for " + age_text(now_mono_ms, e.first_mono_ms);
     if (tier != Tier::None) out += std::string("  ") + tier_text(tier);
     return out;
 }
 
 std::string status_text(const std::string& status, size_t trackers, size_t devices) {
-    return status + "  " + std::to_string(trackers) + " trackers  " + std::to_string(devices) + " devices";
+    return status + "  " + std::to_string(trackers) + (trackers == 1 ? " tracker  " : " trackers  ") +
+           std::to_string(devices) + (devices == 1 ? " device" : " devices");
 }
 
 std::string toast_text(const DeviceEntry& e) {

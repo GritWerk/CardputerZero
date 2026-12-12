@@ -57,7 +57,7 @@ Classification classify_service(const uint8_t* d, size_t n) {
         c.state = State::Separated;
     } else if (lo == 0xB2 && hi == 0xFC) {
         c.network = Network::Dult;
-        if (n >= 2 + 15) c.state = (d[2 + 14] & 0x01) ? State::NearOwner : State::Separated;
+        if (n >= 2 + 2) c.state = (d[2 + 1] & 0x01) ? State::NearOwner : State::Separated;
     }
     return c;
 }

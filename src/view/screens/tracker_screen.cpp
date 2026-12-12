@@ -344,7 +344,7 @@ void TrackerScreen::refresh() {
         toast_->show(tr::toast_text(*risen), view::widgets::ToastTone::Warning);
     }
 
-    selected_ = tr::follow_selection(keys, selected_key_, has_selection_, selected_);
+    selected_ = selection_moved_ ? tr::follow_selection(keys, selected_key_, has_selection_, selected_) : 0;
     if (!rows_.empty()) {
         selected_key_ = rows_[selected_].key;
         has_selection_ = true;
@@ -676,6 +676,7 @@ void TrackerScreen::move_selection(int delta) {
     selected_ = static_cast<size_t>(next);
     selected_key_ = rows_[selected_].key;
     has_selection_ = true;
+    selection_moved_ = true;
     render_rows();
 }
 
@@ -735,7 +736,7 @@ void TrackerScreen::show_sudo_dialog() {
 
     auto* hint = lv_label_create(sudo_modal_);
     lv_obj_set_style_text_font(hint, &lv_font_montserrat_12, 0);
-    lv_label_set_text(hint, "device default is often 'pi'");
+    lv_label_set_text(hint, "the password you log in with");
     lv_obj_align_to(hint, sudo_ta_, LV_ALIGN_OUT_BOTTOM_MID, 0, 10);
 
     auto* keys = lv_label_create(sudo_modal_);

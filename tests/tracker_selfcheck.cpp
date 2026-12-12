@@ -94,13 +94,15 @@ static void test_classifier() {
     const uint8_t apple_other[] = {0x05, 0xff, 0x4c, 0x00, 0x10, 0x05};
     assert(classify(apple_other, 6).network == Network::None);
 
-    uint8_t dult[20] = {0x12, 0x16, 0xb2, 0xfc};
-    dult[3 + 15] = 0x00;
-    assert(classify(dult, 19).network == Network::Dult);
-    assert(classify(dult, 19).state == State::Separated);
-    dult[3 + 15] = 0x01;
-    assert(classify(dult, 19).state == State::NearOwner);
-    const uint8_t dult_short[] = {0x0d, 0x16, 0xb2, 0xfc, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    uint8_t dult[] = {0x1e, 0x16, 0xb2, 0xfc, 0x01, 0x00, 0xaa, 0x0e, 0xd7, 0xed, 0x4d, 0xb1, 0x6d, 0x75, 0xb6, 0x5f,
+                      0x2c, 0x25, 0x4a, 0x3b, 0xad, 0x45, 0x4f, 0x9c, 0x92, 0xe3, 0xed, 0x12, 0x1d, 0x01, 0x0e};
+    assert(classify(dult, sizeof dult).network == Network::Dult);
+    assert(classify(dult, sizeof dult).state == State::Separated);
+    dult[5] = 0x01;
+    assert(classify(dult, sizeof dult).state == State::NearOwner);
+    const uint8_t dult_min[] = {0x05, 0x16, 0xb2, 0xfc, 0x01, 0x01};
+    assert(classify(dult_min, sizeof dult_min).state == State::NearOwner);
+    const uint8_t dult_short[] = {0x04, 0x16, 0xb2, 0xfc, 0x01};
     assert(classify(dult_short, sizeof dult_short).network == Network::Dult);
     assert(classify(dult_short, sizeof dult_short).state == State::Unknown);
     assert(std::strcmp(network_label(classify(dult_short, sizeof dult_short)), "Tracker") == 0);
@@ -760,6 +762,14 @@ static void test_hunt() {
     }
     assert(fast.read(2000).interval_ms == 2000);
 
+    HuntFilter pairs;
+    for (int i = 0; i <= 10; i++) {
+        pairs.on_report(i * 4000ULL, -70);
+        pairs.on_report(i * 4000ULL, -70);
+    }
+    assert(pairs.read(40000).interval_ms == 4000);
+    assert(pairs.read(45000).state == HuntState::Live);
+
     assert(HuntFilter().read(0).bar_pct == 0);
     HuntFilter b;
     b.on_report(0, -30);
@@ -940,21 +950,24 @@ static void test_view_model() {
         feed(t, 1, kAirTagSep, 10000, 0, -58);
         feed(t, 1, kAirTagSep, 40000, 30, -61);
         const DeviceEntry* e = t.find(key_of(1));
-        assert(row_text(*e, Tier::None, 52000) == "AirTag  separated  -61  seen 42s");
-        assert(row_text(*e, Tier::Low, 52000) == "! AirTag  separated  -61  seen 42s  LOW");
-        assert(row_text(*e, Tier::Medium, 2530000) == "! AirTag  separated  -61  seen 42m  MED");
-        assert(row_text(*e, Tier::None, 9000) == "AirTag  separated  -61  seen 0s");
+        assert(row_text(*e, Tier::None, 52000) == "AirTag  separated  -61  for 42s");
+        assert(row_text(*e, Tier::Low, 52000) == "! AirTag  separated  -61  for 42s  LOW");
+        assert(row_text(*e, Tier::Medium, 2530000) == "! AirTag  separated  -61  for 42m  MED");
+        assert(row_text(*e, Tier::None, 9000) == "AirTag  separated  -61  for 0s");
         assert(toast_text(*e) == "Tracker staying with you: AirTag ..00:01");
 
         feed(t, 2, kTile, 0, 0, -80);
-        assert(row_text(*t.find(key_of(2)), Tier::None, 120000) == "Tile  -80  seen 2m");
+        assert(row_text(*t.find(key_of(2)), Tier::None, 120000) == "Tile  -80  for 2m");
 
         feed(t, 3, kFindMyNear, 1000, 0, 127);
-        assert(row_text(*t.find(key_of(3)), Tier::None, 1000) == "Find My  near owner  seen 0s");
+        assert(row_text(*t.find(key_of(3)), Tier::None, 1000) == "Find My  near owner  for 0s");
     }
 
     assert(status_text("listening", 2, 73) == "listening  2 trackers  73 devices");
     assert(status_text("listener stopped", 0, 0) == "listener stopped  0 trackers  0 devices");
+    assert(status_text("listening", 1, 1) == "listening  1 tracker  1 device");
+    assert(status_text("listening", 1, 2) == "listening  1 tracker  2 devices");
+    assert(status_text("listening", 2, 1) == "listening  2 trackers  1 device");
 
     {
         DeviceTable t;

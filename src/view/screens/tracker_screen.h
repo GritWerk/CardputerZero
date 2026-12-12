@@ -118,6 +118,7 @@ private:
     size_t first_row_ = 0;
     platform::tracker::DeviceKey selected_key_;
     bool has_selection_ = false;
+    bool selection_moved_ = false;
 
     lv_obj_t* content_root_ = nullptr;
     lv_obj_t* title_ = nullptr;
