@@ -63,6 +63,25 @@ private:
     std::map<DeviceKey, Tier> last_;
 };
 
+struct RowPin {
+    DeviceKey key;
+    bool set = false;
+};
+
+std::vector<TierRow> steady_rows(std::vector<TierRow> rows);
+std::vector<TierRow> pinned_rows(const std::vector<TierRow>& steady, const RowPin& pin);
+RowPin toggle_pin(const RowPin& pin, const DeviceKey& key);
+RowPin live_pin(const RowPin& pin, const std::vector<TierRow>& rows);
+bool is_pinned(const RowPin& pin, const DeviceKey& key);
+std::string pinned_text(const std::string& text);
+
+struct KeyQuietGate {
+    static constexpr uint64_t kQuietMs = 600;
+    uint64_t last_ms = 0;
+    bool seen = false;
+    bool accept(uint64_t now_ms);
+};
+
 bool history_wall_valid(int64_t wall_s);
 std::string rejected_history_path(const std::string& path);
 bool set_aside_succeeded(int rename_rc, int err);

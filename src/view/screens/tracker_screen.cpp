@@ -32,6 +32,7 @@ constexpr const char* kStatusListening = "listening";
 constexpr const char* kStatusStopped = "listener stopped";
 constexpr const char* kEmptyText = "No trackers heard yet";
 constexpr const char* kFooterText = "No GPS: a tag that sits nearby can also show here";
+constexpr const char* kPinHint = "  P pin";
 
 constexpr uint32_t kHuntTickMs = 250;
 constexpr int32_t kHuntLeft = 8;
@@ -129,6 +130,10 @@ TrackerScreen::~TrackerScreen() {
         lv_group_delete(sudo_group_);
         sudo_group_ = nullptr;
     }
+    if (key_group_) {
+        lv_group_delete(key_group_);
+        key_group_ = nullptr;
+    }
 }
 
 void TrackerScreen::build_content(lv_obj_t* content) {
@@ -185,6 +190,22 @@ void TrackerScreen::build_view() {
     lv_obj_set_style_text_font(footer_, &lv_font_montserrat_12, 0);
     lv_label_set_text(footer_, kFooterText);
     lv_obj_align(footer_, LV_ALIGN_TOP_LEFT, 8, kFooterTop);
+
+    key_sink_ = lv_obj_create(content_root_);
+    lv_obj_remove_style_all(key_sink_);
+    lv_obj_set_size(key_sink_, 0, 0);
+    lv_obj_clear_flag(key_sink_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(key_sink_, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
+    lv_obj_add_event_cb(key_sink_, key_cb, LV_EVENT_KEY, this);
+    key_group_ = lv_group_create();
+    lv_group_add_obj(key_group_, key_sink_);
+    lv_group_focus_obj(key_sink_);
+    for (lv_indev_t* indev = lv_indev_get_next(nullptr); indev;
+         indev = lv_indev_get_next(indev)) {
+        if (lv_indev_get_type(indev) == LV_INDEV_TYPE_KEYPAD) {
+            lv_indev_set_group(indev, key_group_);
+        }
+    }
 }
 
 // --- listener ---------------------------------------------------------------
@@ -334,14 +355,21 @@ void TrackerScreen::refresh() {
     tiers.reserve(entries.size());
     for (const tr::DeviceEntry* e : entries) {
         const tr::Tier tier = tr::follow_tier(*e, wall_s, now);
-        const bool tiered = tier != tr::Tier::None;
-        any_tier_ = any_tier_ || tiered;
-        rows_.push_back({e->key, tr::row_text(*e, tier, now), tiered});
-        keys.push_back(e->key);
+        any_tier_ = any_tier_ || tier != tr::Tier::None;
         tiers.push_back({e, tier});
     }
     if (const tr::DeviceEntry* risen = alerts_.next_rise(tiers); risen && toast_) {
         toast_->show(tr::toast_text(*risen), view::widgets::ToastTone::Warning);
+    }
+
+    pin_ = tr::live_pin(pin_, tiers);
+    for (const tr::TierRow& row : tr::pinned_rows(tr::steady_rows(tiers), pin_)) {
+        std::string text = tr::row_text(*row.entry, row.tier, now);
+        if (tr::is_pinned(pin_, row.entry->key)) {
+            text = tr::pinned_text(text);
+        }
+        rows_.push_back({row.entry->key, text, row.tier != tr::Tier::None});
+        keys.push_back(row.entry->key);
     }
 
     selected_ = selection_moved_ ? tr::follow_selection(keys, selected_key_, has_selection_, selected_) : 0;
@@ -354,7 +382,11 @@ void TrackerScreen::refresh() {
                        : phase_ == Phase::Stopped ? kStatusStopped
                                                   : kStatusStarting;
     if (status_) {
-        lv_label_set_text(status_, tr::status_text(word, rows_.size(), table_.device_count()).c_str());
+        std::string status = tr::status_text(word, rows_.size(), table_.device_count());
+        if (!rows_.empty()) {
+            status += kPinHint;
+        }
+        lv_label_set_text(status_, status.c_str());
     }
     if (!hunting_) {
         render_rows();
@@ -680,6 +712,17 @@ void TrackerScreen::move_selection(int delta) {
     render_rows();
 }
 
+void TrackerScreen::pin_current() {
+    if (hunting_ || sudo_modal_ || rows_.empty()) {
+        return;
+    }
+    selected_key_ = rows_[selected_].key;
+    has_selection_ = true;
+    selection_moved_ = true;
+    pin_ = platform::tracker::toggle_pin(pin_, selected_key_);
+    refresh();
+}
+
 void TrackerScreen::select_current() {
     if (runner_.running()) {
         open_hunt();
@@ -768,7 +811,7 @@ void TrackerScreen::close_sudo_dialog() {
     for (lv_indev_t* indev = lv_indev_get_next(nullptr); indev;
          indev = lv_indev_get_next(indev)) {
         if (lv_indev_get_type(indev) == LV_INDEV_TYPE_KEYPAD) {
-            lv_indev_set_group(indev, nullptr);
+            lv_indev_set_group(indev, key_group_);
         }
     }
     lv_group_delete(sudo_group_);
@@ -821,6 +864,17 @@ void TrackerScreen::select_cb(lv_event_t* event) {
     auto* self = static_cast<TrackerScreen*>(lv_event_get_user_data(event));
     if (self) {
         self->select_current();
+    }
+}
+
+void TrackerScreen::key_cb(lv_event_t* event) {
+    auto* self = static_cast<TrackerScreen*>(lv_event_get_user_data(event));
+    if (!self) {
+        return;
+    }
+    const uint32_t key = lv_event_get_key(event);
+    if ((key == 'p' || key == 'P') && self->pin_gate_.accept(mono_now_ms())) {
+        self->pin_current();
     }
 }
 

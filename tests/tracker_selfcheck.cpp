@@ -1119,6 +1119,105 @@ static void test_view_model() {
     }
 }
 
+static DeviceEntry pin_entry(uint16_t id, uint64_t first_ms, int rssi) {
+    DeviceEntry e;
+    e.key = key_of(id);
+    e.first_mono_ms = first_ms;
+    e.last_rssi = rssi;
+    return e;
+}
+
+static std::vector<DeviceKey> keys_in(const std::vector<TierRow>& rows) {
+    std::vector<DeviceKey> out;
+    for (const TierRow& r : rows) out.push_back(r.entry->key);
+    return out;
+}
+
+static void test_row_pin() {
+    DeviceEntry a = pin_entry(1, 3000, -40);
+    DeviceEntry b = pin_entry(2, 1000, -80);
+    DeviceEntry c = pin_entry(3, 2000, -60);
+    DeviceEntry d = pin_entry(4, 5000, -50);
+    DeviceEntry e = pin_entry(5, 2000, -70);
+    const std::vector<TierRow> rows = {
+        {&a, Tier::None}, {&b, Tier::Low}, {&c, Tier::None}, {&d, Tier::Medium}, {&e, Tier::None}};
+    const std::vector<DeviceKey> steady = {d.key, b.key, c.key, e.key, a.key};
+    assert(keys_in(steady_rows(rows)) == steady);
+    assert(keys_in(steady_rows({rows[4], rows[2], rows[0], rows[3], rows[1]})) == steady);
+
+    a.last_rssi = -90;
+    b.last_rssi = -30;
+    c.last_rssi = 127;
+    e.last_rssi = -20;
+    assert(keys_in(steady_rows(rows)) == steady);
+    assert(keys_in(steady_rows({rows[1], rows[0], rows[3], rows[4], rows[2]})) == steady);
+
+    const std::vector<TierRow> st = steady_rows(rows);
+    assert(keys_in(pinned_rows(st, RowPin{})) == steady);
+
+    const RowPin pa = toggle_pin(RowPin{}, a.key);
+    assert(pa.set && pa.key == a.key);
+    assert(is_pinned(pa, a.key) && !is_pinned(pa, b.key) && !is_pinned(RowPin{a.key, false}, a.key));
+    assert(keys_in(pinned_rows(st, RowPin{a.key, false})) == steady);
+    assert(keys_in(pinned_rows(st, pa)) == (std::vector<DeviceKey>{a.key, d.key, b.key, c.key, e.key}));
+    assert(pinned_rows(st, pa)[0].tier == Tier::None);
+
+    const RowPin off = toggle_pin(pa, a.key);
+    assert(!off.set);
+    assert(keys_in(pinned_rows(st, off)) == steady);
+
+    const RowPin pc = toggle_pin(pa, c.key);
+    assert(pc.set && pc.key == c.key);
+    assert(keys_in(pinned_rows(st, pc)) == (std::vector<DeviceKey>{c.key, d.key, b.key, e.key, a.key}));
+    assert(keys_in(pinned_rows(st, toggle_pin(RowPin{}, d.key))) == steady);
+
+    assert(live_pin(pa, st).set && live_pin(pa, st).key == a.key);
+    const std::vector<TierRow> without_a = {st[0], st[1], st[2], st[3]};
+    assert(!live_pin(pa, without_a).set);
+    assert(!live_pin(RowPin{}, st).set);
+    assert(keys_in(pinned_rows(without_a, pa)) == (std::vector<DeviceKey>{d.key, b.key, c.key, e.key}));
+
+    assert(steady_rows({}).empty());
+    assert(pinned_rows({}, pa).empty());
+    assert(!live_pin(pa, {}).set);
+
+    const std::vector<TierRow> one = {{&b, Tier::Low}};
+    assert(keys_in(steady_rows(one)) == std::vector<DeviceKey>{b.key});
+    const RowPin pb = toggle_pin(RowPin{}, b.key);
+    assert(keys_in(pinned_rows(one, pb)) == std::vector<DeviceKey>{b.key});
+    assert(keys_in(pinned_rows(one, pa)) == std::vector<DeviceKey>{b.key});
+    assert(live_pin(pb, one).set && !live_pin(pa, one).set);
+
+    assert(pinned_text("! AirTag  -60  for 2m  LOW") == "* ! AirTag  -60  for 2m  LOW");
+    assert(pinned_text(row_text(b, Tier::Low, 61000)).rfind("* ! ", 0) == 0);
+    assert(pinned_text(row_text(a, Tier::None, 61000)).rfind("* ", 0) == 0);
+
+    KeyQuietGate tap;
+    assert(tap.accept(0));
+    assert(!tap.accept(100));
+    assert(tap.accept(701));
+
+    KeyQuietGate bounce;
+    assert(bounce.accept(5000));
+    assert(!bounce.accept(5040));
+    assert(!bounce.accept(5150));
+
+    KeyQuietGate hold;
+    int hold_accepts = hold.accept(0) ? 1 : 0;
+    for (uint64_t t = 400; t <= 1500; t += 100) {
+        hold_accepts += hold.accept(t) ? 1 : 0;
+    }
+    assert(hold_accepts == 1);
+    assert(!hold.accept(2100));
+    assert(hold.accept(2701));
+
+    KeyQuietGate back;
+    assert(back.accept(10000));
+    assert(!back.accept(9950));
+    assert(!back.accept(9000));
+    assert(back.accept(9601));
+}
+
 static HuntReading reading(HuntState state, int dbm = 0) {
     HuntReading r;
     r.state = state;
@@ -1698,6 +1797,7 @@ int main() {
     test_hunt();
     test_mgmt_codec();
     test_view_model();
+    test_row_pin();
     test_hunt_view();
     test_wall_step();
     test_low_decay();

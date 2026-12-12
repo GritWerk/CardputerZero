@@ -66,6 +66,7 @@ private:
     void draw_hunt_plot(lv_color_t line_color, lv_color_t background);
 
     void move_selection(int delta);
+    void pin_current();
     void select_current();
     void handle_back();
     void leave_screen();
@@ -78,6 +79,7 @@ private:
     static void up_cb(lv_event_t* event);
     static void down_cb(lv_event_t* event);
     static void select_cb(lv_event_t* event);
+    static void key_cb(lv_event_t* event);
     static void sudo_submit_cb(lv_event_t* event);
     static void sudo_cancel_cb(lv_event_t* event);
 
@@ -119,12 +121,16 @@ private:
     platform::tracker::DeviceKey selected_key_;
     bool has_selection_ = false;
     bool selection_moved_ = false;
+    platform::tracker::RowPin pin_;
+    platform::tracker::KeyQuietGate pin_gate_;
 
     lv_obj_t* content_root_ = nullptr;
     lv_obj_t* title_ = nullptr;
     lv_obj_t* status_ = nullptr;
     std::array<lv_obj_t*, kVisibleRows> row_labels_{};
     lv_obj_t* footer_ = nullptr;
+    lv_obj_t* key_sink_ = nullptr;
+    lv_group_t* key_group_ = nullptr;
     lv_timer_t* tick_ = nullptr;
     std::unique_ptr<view::widgets::Toast> toast_;
 

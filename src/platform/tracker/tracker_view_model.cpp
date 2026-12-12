@@ -166,6 +166,52 @@ const DeviceEntry* TierAlerts::next_rise(const std::vector<TierRow>& rows) {
     return picked;
 }
 
+std::vector<TierRow> steady_rows(std::vector<TierRow> rows) {
+    std::sort(rows.begin(), rows.end(), [](const TierRow& a, const TierRow& b) {
+        if (a.tier != b.tier) return a.tier > b.tier;
+        if (a.entry->first_mono_ms != b.entry->first_mono_ms) {
+            return a.entry->first_mono_ms < b.entry->first_mono_ms;
+        }
+        return a.entry->key < b.entry->key;
+    });
+    return rows;
+}
+
+std::vector<TierRow> pinned_rows(const std::vector<TierRow>& steady, const RowPin& pin) {
+    std::vector<TierRow> out = steady;
+    auto it = std::find_if(out.begin(), out.end(),
+                           [&pin](const TierRow& r) { return is_pinned(pin, r.entry->key); });
+    if (it != out.end()) std::rotate(out.begin(), it, it + 1);
+    return out;
+}
+
+RowPin toggle_pin(const RowPin& pin, const DeviceKey& key) {
+    if (is_pinned(pin, key)) return RowPin{};
+    return RowPin{key, true};
+}
+
+RowPin live_pin(const RowPin& pin, const std::vector<TierRow>& rows) {
+    for (const TierRow& r : rows) {
+        if (is_pinned(pin, r.entry->key)) return pin;
+    }
+    return RowPin{};
+}
+
+bool is_pinned(const RowPin& pin, const DeviceKey& key) {
+    return pin.set && pin.key == key;
+}
+
+std::string pinned_text(const std::string& text) {
+    return "* " + text;
+}
+
+bool KeyQuietGate::accept(uint64_t now_ms) {
+    const bool ok = !seen || (now_ms > last_ms && now_ms - last_ms > kQuietMs);
+    seen = true;
+    last_ms = now_ms;
+    return ok;
+}
+
 bool history_wall_valid(int64_t wall_s) {
     return wall_s >= kMinValidWallS;
 }
